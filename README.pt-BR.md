@@ -48,8 +48,8 @@ O EarHop realiza essa troca por software. Fones como o AirPods Pro mantêm conex
 
 | Dispositivo | Procedimento |
 |---|---|
-| **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/tag/dev-windows) e execute-o. Não requer privilégios de administrador. O EarHop fica na bandeja do sistema. |
-| **Android 12 ou superior** (celular e tablet) | Baixe o `EarHop.apk` em [Releases](../../releases/tag/dev) e instale-o. Em seguida, conceda o acesso às notificações (para detectar reproduções) e a permissão de sobreposição a outros apps (para o aviso de bateria). |
+| **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/latest) e execute-o. Não requer privilégios de administrador. O EarHop fica na bandeja do sistema. |
+| **Android 12 ou superior** (celular e tablet) | Baixe o `EarHop.apk` em [Releases](../../releases/latest) e instale-o. Em seguida, conceda o acesso às notificações (para detectar reproduções) e a permissão de sobreposição a outros apps (para o aviso de bateria). |
 | **iPhone** | Não é necessário instalar um app. Um atalho solicita aos demais dispositivos que liberem o fone e define o AirPods como destino de reprodução. Ele pode ser executado por uma automação (ao abrir um app de mídia) ou pelo Botão de Ação. Consulte o [guia do iPhone](docs/iphone.pt-BR.md). |
 
 > **Android:** o Play Protect pode exibir um alerta para apps instalados fora da Play Store que solicitam acesso às notificações. Esse comportamento é esperado em uma versão de prévia.
