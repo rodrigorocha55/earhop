@@ -11,7 +11,7 @@ Troca automática do AirPods entre notebook (Windows), Galaxy Tab (Android) e iP
 |---|---|---|
 | [CAPod](https://github.com/d4rken-org/capod) | Técnica de conexão no Android (A2DP.connect por reflexão, só exige BLUETOOTH_CONNECT). Próximo: leitura dos anúncios BLE da Apple (fabricante 0x004C, tipo 0x07) para saber bateria, estojo aberto e fone no ouvido — gatilho "colocou no ouvido perto do aparelho X". | GPL-3.0 |
 | [LibrePods](https://github.com/librepods-org/librepods) | Referência do protocolo AAP (detecção de ouvido com o fone conectado). No Samsung exige root, então só como referência. | GPL-3.0 |
-| [ToothTray](https://github.com/m2jean/ToothTray) | Técnica do Windows: KSPROPERTY_ONESHOT_RECONNECT/DISCONNECT via IKsControl. | — |
+| ToothTray | Técnica do Windows: KSPROPERTY_ONESHOT_RECONNECT/DISCONNECT via IKsControl. | — |
 
 Se copiarmos código do CAPod ou do LibrePods, este repositório passa a ser GPL-3.0.
 
