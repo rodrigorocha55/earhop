@@ -42,14 +42,14 @@ O EarHop faz a troca por software. Fones como o AirPods Pro só ficam conectados
 |---|---|
 | **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/tag/dev-windows) e execute. Não pede administrador. O EarHop fica na bandeja do sistema. |
 | **Android 12+** | Baixe o `EarHop.apk` em [Releases](../../releases/tag/dev) e instale. Depois libere o acesso às notificações (para ver o que está tocando) e "sobrepor a outros apps" (para o balão da bateria). |
-| **iPhone** | Não precisa de app. Um atalho pede aos outros aparelhos que soltem o fone e define o AirPods como destino do som. Pode rodar por automação (quando um app de mídia abre) ou pelo Botão de Ação. Guia em breve. |
+| **iPhone** | Não precisa de app. Um atalho pede aos outros aparelhos que soltem o fone e define o AirPods como destino do som. Pode rodar por automação (quando um app de mídia abre) ou pelo Botão de Ação. Veja o [guia do iPhone](docs/iphone.pt-BR.md). |
 
 > **Android:** o Play Protect pode avisar sobre apps fora da Play Store que pedem acesso às notificações. É esperado numa prévia instalada por fora.
 
 ## Limitações
 
 - **Ainda sem autenticação.** Qualquer aparelho na mesma rede pode mandar "soltar o fone". O pareamento com código vem antes do lançamento público.
-- **O atalho do iPhone precisa do IP** de cada aparelho. A descoberta automática está planejada.
+- **O atalho do iPhone precisa do IP** de um dos seus aparelhos. O Atalhos não consegue achar os aparelhos sozinho.
 - **O nome do fone está fixo em "AirPods"** por enquanto. Outros fones Bluetooth devem funcionar quando isso for configurável.
 - **O Android usa uma função oculta** que o Google pode mudar numa versão futura.
 - **A troca leva cerca de 3 segundos**, que é o tempo de reconexão do Bluetooth.

@@ -42,7 +42,7 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 |---|---|
 | **Windows 10/11** | Download `EarHop-Setup.exe` from [Releases](../../releases/tag/dev-windows) and run it. No admin rights needed. EarHop lives in the system tray. |
 | **Android 12+** | Download `EarHop.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
-| **iPhone** | No app needed. A Shortcut asks the other devices to release the earbuds, then sets the AirPods as the playback destination. You can run it from an automation (when a media app opens) or from the Action Button. Setup guide coming soon. |
+| **iPhone** | No app needed. A Shortcut asks the other devices to release the earbuds, then sets the AirPods as the playback destination. You can run it from an automation (when a media app opens) or from the Action Button. See the [iPhone guide](docs/iphone.md). |
 
 > **Android:** Play Protect may warn about apps that ask for notification access when they are not from the Play Store. This is expected for a sideloaded preview.
 
@@ -61,7 +61,7 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 ## Known limitations
 
 - **No authentication yet.** Any device on the same network can send "release" messages. Pairing with a code is planned before the public release.
-- **The iPhone Shortcut needs the IP address** of each device. Automatic discovery is planned.
+- **The iPhone Shortcut needs the IP address** of one of your devices. Shortcuts can't discover devices on its own.
 - **The headphone name is fixed to "AirPods"** for now. Other Bluetooth earbuds should work once this is configurable.
 - **Android uses a hidden API** that Google could change in a future version.
 - **Switching takes about 3 seconds**, which is how long Bluetooth takes to reconnect.
