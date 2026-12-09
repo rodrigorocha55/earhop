@@ -16,6 +16,7 @@ use windows::Win32::Graphics::GdiPlus::*;
 // o GDI+ tem uma constante chamada `Ok`; esta importação explícita tem prioridade sobre o `*`
 use std::result::Result::Ok;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -26,6 +27,7 @@ use crate::win;
 const WM_SHOW_TOAST: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_REFRESH: u32 = WM_APP + 3;
+const WM_SHOW_PANEL: u32 = WM_APP + 4;
 const ID_CLAIM: usize = 1;
 const ID_RELEASE: usize = 2;
 const ID_AUTO: usize = 3;
@@ -642,6 +644,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
+            WM_SHOW_PANEL => {
+                show_panel();
+                LRESULT(0)
+            }
             WM_TRAY => {
                 match lp.0 as u32 {
                     WM_RBUTTONUP => menu(hwnd),
@@ -658,6 +664,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+/// Garante uma só cópia do agente. Se já houver uma rodando, abre o painel dela e devolve true
+/// (útil quando o usuário clica no atalho do menu Iniciar com o EarHop já aberto).
+pub fn already_running() -> bool {
+    unsafe {
+        let h = CreateMutexW(None, false, w!("Local\\EarHopAgent"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(hw) = FindWindowW(w!("EarHopWindow"), PCWSTR::null()) {
+                let _ = PostMessageW(Some(hw), WM_SHOW_PANEL, WPARAM(0), LPARAM(0));
+            }
+            return true;
+        }
+        std::mem::forget(h); // o mutex vive enquanto o processo viver
+        false
     }
 }
 
