@@ -16,6 +16,7 @@ Start-Sleep -Milliseconds 500
 
 Copy-Item target\release\airswitch-agent.exe $dest -Force
 Copy-Item target\release\airswitch.exe $dest -Force
+Copy-Item assets\airswitch.ico $dest -Force
 
 # atalho na pasta Inicializar do usuário
 $startup = [Environment]::GetFolderPath("Startup")
@@ -24,6 +25,7 @@ $sh = New-Object -ComObject WScript.Shell
 $s = $sh.CreateShortcut($lnk)
 $s.TargetPath = Join-Path $dest "airswitch-agent.exe"
 $s.WorkingDirectory = $dest
+$s.IconLocation = (Join-Path $dest "airswitch.ico")
 $s.Description = "AirSwitch - troca automática do AirPods"
 $s.Save()
 
