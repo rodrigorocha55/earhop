@@ -81,7 +81,11 @@ class MainActivity : Activity() {
         val order = if (connect) listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
                     else listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
         for (p in order) {
-            val proxy = profiles[p] ?: run { log("${name(p)}: perfil ainda não carregou"); continue }
+            val proxy = profiles[p]
+            if (proxy == null) {
+                log("${name(p)}: perfil ainda não carregou")
+                continue
+            }
             try {
                 val cls = if (p == BluetoothProfile.A2DP) BluetoothA2dp::class.java else BluetoothHeadset::class.java
                 val m = cls.getDeclaredMethod(method, BluetoothDevice::class.java).apply { isAccessible = true }
