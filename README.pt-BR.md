@@ -56,4 +56,6 @@ O EarHop faz a troca por software. Fones como o AirPods Pro só ficam conectados
 
 Detalhes técnicos, roteiro, créditos e como compilar estão no [README em inglês](README.md). Anotações de desenvolvimento: [docs/NOTAS-DEV.md](docs/NOTAS-DEV.md).
 
+Licença: [GPL-3.0](LICENSE). Você pode usar, estudar, modificar e compartilhar. Quem distribuir uma versão modificada precisa abrir o código com a mesma licença.
+
 O EarHop não tem relação com a Apple. AirPods, iPhone e AirPods Pro são marcas da Apple Inc.
