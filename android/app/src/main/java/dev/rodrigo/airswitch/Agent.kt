@@ -136,11 +136,15 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         }
     }
 
+    /** IPs IPv4 do aparelho (Wi-Fi e Tailscale). */
     fun localIp(): String = try {
-        DatagramSocket().use { s ->
-            s.connect(InetAddress.getByName("8.8.8.8"), 80)
-            s.localAddress.hostAddress ?: "?"
-        }
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<java.net.Inet4Address>()
+            .mapNotNull { it.hostAddress }
+            .joinToString(" / ")
+            .ifEmpty { "?" }
     } catch (e: Exception) { "?" }
 
     /** Solta o fone (pausando a mídia antes). */
@@ -162,29 +166,40 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             }
             server = srv
             while (running) {
-                srv.accept().use { c ->
-                    c.soTimeout = 2000
-                    val line = c.getInputStream().bufferedReader().readLine() ?: ""
-                    val path = line.split(" ").getOrNull(1) ?: "/"
-                    val body = when {
-                        path.startsWith("/release") -> {
-                            broadcast("CLAIM iphone")
-                            releaseNow("iPhone via HTTP")
-                            "ok"
-                        }
-                        path.startsWith("/status") -> "TAB: fone ${if (isConnected()) "aqui" else "fora"}"
-                        else -> "airswitch: use /release ou /status"
+                val c = try { srv.accept() } catch (e: Exception) { if (running) continue else break }
+                // cada conexão isolada: um cliente que não manda nada não derruba o servidor
+                Thread {
+                    try {
+                        c.use { handleHttp(it) }
+                    } catch (e: Exception) {
+                        // ignora clientes com erro/timeout
                     }
-                    val bytes = body.toByteArray()
-                    c.getOutputStream().write(
-                        ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
-                            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes
-                    )
-                }
+                }.start()
             }
         } catch (e: Exception) {
             if (running) AgentLog.add("HTTP parou: ${e.message}")
         }
+    }
+
+    private fun handleHttp(c: java.net.Socket) {
+        c.soTimeout = 3000
+        val line = c.getInputStream().bufferedReader().readLine() ?: return
+        val path = line.split(" ").getOrNull(1) ?: "/"
+        val body = when {
+            path.startsWith("/release") -> {
+                broadcast("CLAIM iphone")
+                releaseNow("iPhone via HTTP")
+                "ok"
+            }
+            path.startsWith("/status") -> "TAB: fone ${if (isConnected()) "aqui" else "fora"}"
+            else -> "airswitch: use /release ou /status"
+        }
+        val bytes = body.toByteArray()
+        c.getOutputStream().write(
+            ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes
+        )
+        c.getOutputStream().flush()
     }
 
     private fun udpLoop() {
