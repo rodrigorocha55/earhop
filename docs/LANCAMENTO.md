@@ -23,7 +23,7 @@
    - **traduções** (arquivos de texto simples, ótima porta de entrada);
    - **perfis de outros fones** (Galaxy Buds, Pixel Buds, Sony…): cada marca é uma contribuição natural;
    - issues marcadas como `good first issue`, `CONTRIBUTING.md`, modelos de issue.
-6. **Licença OSI** (sugestão: GPL-3.0 ou Apache-2.0) e créditos claros às referências.
+6. **Licença OSI**: escolhida GPL-3.0 e créditos claros às referências.
 
 ## O que evitar
 

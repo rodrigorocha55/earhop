@@ -13,7 +13,7 @@ Troca automática do AirPods entre notebook (Windows), Galaxy Tab (Android) e iP
 | [LibrePods](https://github.com/librepods-org/librepods) | Referência do protocolo AAP (detecção de ouvido com o fone conectado). No Samsung exige root, então só como referência. | GPL-3.0 |
 | ToothTray | Técnica do Windows: KSPROPERTY_ONESHOT_RECONNECT/DISCONNECT via IKsControl. | — |
 
-Se copiarmos código do CAPod ou do LibrePods, este repositório passa a ser GPL-3.0.
+O repositório é GPL-3.0, então código do CAPod e do LibrePods pode ser reaproveitado (com crédito).
 
 ## Roteiro
 
