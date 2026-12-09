@@ -5,8 +5,11 @@ Set-Location $PSScriptRoot
 
 Write-Host "Compilando..."
 # a saída da compilação também vai para install.log (para o Claude conseguir ler)
-cargo build --release 2>&1 | Tee-Object -FilePath install.log
-if ($LASTEXITCODE -ne 0) { throw "falha na compilação (detalhes em install.log)" }
+$ErrorActionPreference = "Continue"   # o cargo escreve o progresso no stderr
+cargo build --release 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath install.log
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($code -ne 0) { throw "falha na compilação (detalhes em install.log)" }
 
 $dest = Join-Path $env:LOCALAPPDATA "airswitch"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
