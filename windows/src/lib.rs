@@ -3,6 +3,7 @@
 
 pub mod ble;
 pub mod group;
+pub mod i18n;
 #[cfg(windows)]
 pub mod ui;
 
@@ -178,7 +179,7 @@ pub mod win {
             broadcast(&format!("CLAIM {}", host_name()));
             connect(&n);
             if wait_connected(&n, Duration::from_secs(20)).is_some() {
-                note_event(format!("Conectado manualmente em {:.1} s", t.elapsed().as_secs_f32()));
+                note_event(format!("{} {:.1} s", crate::i18n::tr("Conectado manualmente em", "Connected manually in"), t.elapsed().as_secs_f32()));
                 FONE_AQUI.store(true, Ordering::Relaxed);
                 if let Some(f) = ON_CONNECTED.get() {
                     f("");
@@ -191,7 +192,7 @@ pub mod win {
         let Some(n) = NEEDLE.get().cloned() else { return };
         thread::spawn(move || {
             com_init();
-            release(&n, "desconexão manual");
+            release(&n, crate::i18n::tr("desconexão manual", "manual disconnect"));
         });
     }
 
@@ -472,7 +473,7 @@ pub mod win {
             }
             disconnect(needle);
             broadcast(&format!("RELEASED {}", host_name()));
-            note_event(format!("Transferido para {why}"));
+            note_event(format!("{} {why}", crate::i18n::tr("Transferido para", "Moved to")));
             log!("fone desconectado ({why}) — comando em {} ms", t.elapsed().as_millis());
         } else {
             log!("pedido de desconexão ({why}), mas o fone não está conectado a este computador");
@@ -630,11 +631,12 @@ pub mod win {
                     .map(|(n, _)| n);
                 let took = t0.elapsed().as_secs_f32();
                 note_event(match &src {
-                    Some(n) => format!("Recebido de {n} em {took:.1} s"),
-                    None => format!("Conectado em {took:.1} s"),
+                    Some(n) if crate::i18n::is_pt() => format!("Recebido de {n} em {took:.1} s"),
+                    Some(n) => format!("Received from {n} in {took:.1} s"),
+                    None => format!("{} {took:.1} s", crate::i18n::tr("Conectado em", "Connected in")),
                 });
                 if let Some(f) = ON_CONNECTED.get() {
-                    f("Fone conectado a este computador");
+                    f(crate::i18n::tr("Fone conectado a este computador", "Headphones connected to this PC"));
                 }
                 log!(
                     "fone conectado em {} ms  (pausa {} ms, comando {} ms)  app={app}",

@@ -63,16 +63,16 @@ object Ui {
         gravity = Gravity.CENTER
         addView(text(ctx, pct(p), sizeSp, ON_SURFACE, bold = true))
         if (charging) addView(icon(ctx, R.drawable.ic_zap, 14, ACCENT).apply {
-            contentDescription = "carregando"
+            contentDescription = ctx.getString(R.string.charging)
         })
     }
 
-    fun ago(ms: Long): String {
-        val s = (System.currentTimeMillis() - ms) / 1000
+    fun ago(ctx: Context, ms: Long): String {
+        val s = ((System.currentTimeMillis() - ms) / 1000).toInt()
         return when {
-            s < 60 -> "há $s s"
-            s < 3600 -> "há ${s / 60} min"
-            else -> "há ${s / 3600} h"
+            s < 60 -> ctx.getString(R.string.ago_s, s)
+            s < 3600 -> ctx.getString(R.string.ago_min, s / 60)
+            else -> ctx.getString(R.string.ago_h, s / 3600)
         }
     }
 

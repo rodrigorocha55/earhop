@@ -35,7 +35,8 @@ object Balloon {
         current?.let { runCatching { wm.removeView(it) } }
         val d = ctx.resources.displayMetrics.density
 
-        val sub = Agent.instance?.lastEvent?.first?.let { "AirPods · $it" } ?: "AirPods"
+        val hs = Agent.instance?.headset ?: "AirPods"
+        val sub = Agent.instance?.lastEvent?.first?.let { "$hs · $it" } ?: hs
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
@@ -60,9 +61,9 @@ object Balloon {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, (16 * d).toInt(), 0, (12 * d).toInt())
                 val vals = listOf(
-                    Triple("Esquerdo", status?.left, status?.chargingLeft == true),
-                    Triple("Direito", status?.right, status?.chargingRight == true),
-                    Triple("Estojo", status?.case, status?.chargingCase == true),
+                    Triple(ctx.getString(R.string.battery_left), status?.left, status?.chargingLeft == true),
+                    Triple(ctx.getString(R.string.battery_right), status?.right, status?.chargingRight == true),
+                    Triple(ctx.getString(R.string.battery_case), status?.case, status?.chargingCase == true),
                 )
                 vals.forEachIndexed { i, (name, p, charging) ->
                     addView(LinearLayout(ctx).apply {

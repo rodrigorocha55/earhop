@@ -150,7 +150,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) return
         scanner = PodsScanner(ctx) { st, appeared ->
-            if (appeared) Balloon.show(ctx, "AirPods detectados", st)
+            if (appeared) Balloon.show(ctx, ctx.getString(R.string.airpods_nearby), st)
         }.also { it.start() }
     }
 
@@ -195,10 +195,10 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         lastClaimAt = System.currentTimeMillis()
         broadcast("CLAIM $me")
         connect()
-        lastEvent = "Conectado manualmente" to System.currentTimeMillis()
+        lastEvent = ctx.getString(R.string.ev_manual) to System.currentTimeMillis()
     }
 
-    fun manualRelease() = Thread { releaseNow("desconexão manual") }.start()
+    fun manualRelease() = Thread { releaseNow(ctx.getString(R.string.manual_disconnect)) }.start()
 
     fun disconnect() {
         call(BluetoothProfile.A2DP, "disconnect")
@@ -240,7 +240,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (paused > 0) AgentLog.add("reprodução pausada em $paused app(s)")
         disconnect()
         broadcast("RELEASED $me")
-        lastEvent = "Transferido para $who" to System.currentTimeMillis()
+        lastEvent = ctx.getString(R.string.ev_moved, who) to System.currentTimeMillis()
         AgentLog.add("fone desconectado ($who) em ${System.currentTimeMillis() - t} ms")
     }
 
@@ -380,8 +380,8 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             if (ok) {
                 val took = (System.currentTimeMillis() - t0) / 1000.0
                 val src = lastReleasedBy?.takeIf { System.currentTimeMillis() - it.second < 25_000 }?.first
-                lastEvent = (if (src != null) "Recebido de $src em %.1f s".format(took) else "Conectado em %.1f s".format(took)) to System.currentTimeMillis()
-                Balloon.show(ctx, "Fone conectado a este dispositivo", PodsState.fresh())
+                lastEvent = (if (src != null) ctx.getString(R.string.ev_received, src, took) else ctx.getString(R.string.ev_connected, took)) to System.currentTimeMillis()
+                Balloon.show(ctx, ctx.getString(R.string.balloon_connected), PodsState.fresh())
             }
         }.start()
     }

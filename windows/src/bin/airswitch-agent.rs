@@ -33,7 +33,7 @@ fn main() {
     if let Err(e) = ble::start(|_st, appeared| {
         ui::refresh_tip();
         if appeared {
-            ui::show_balloon("AirPods detectados");
+            ui::show_balloon(airswitch::i18n::tr("AirPods detectados", "AirPods nearby"));
         }
     }) {
         win::log_line(&format!("BLE indisponível: {e}"));

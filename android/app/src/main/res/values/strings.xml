@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">EarHop</string>
+    <string name="battery_left">Left</string>
+    <string name="battery_right">Right</string>
+    <string name="battery_case">Case</string>
+    <string name="log">Log</string>
+    <string name="your_devices">Your devices</string>
+    <string name="auto_switch">Automatic switching</string>
+    <string name="auto_switch_desc">When playback starts, the headphones connect to this device</string>
+    <string name="headphones">Headphones</string>
+    <string name="change">Change</string>
+    <string name="group_code">Group code</string>
+    <string name="pending_permissions">Permissions needed</string>
+    <string name="perm_notifications">Notification access (playback detection)</string>
+    <string name="perm_battery">Unrestricted battery use (runs in the background)</string>
+    <string name="perm_overlay">Display over other apps (battery notice)</string>
+    <string name="perm_nearby">Nearby devices (battery reading)</string>
+    <string name="allow">Allow</string>
+    <string name="select_headphones">Select your headphones</string>
+    <string name="no_headphones">No paired Bluetooth headphones</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="group_code_desc">Use the same code on all your devices. Messages from devices with a different code are ignored.</string>
+    <string name="group_code_invalid">The code must have 12 digits</string>
+    <string name="copy_iphone_address">Copy iPhone address</string>
+    <string name="service_inactive">Service not running</string>
+    <string name="connected_here">Connected to this device</string>
+    <string name="connected_elsewhere">Connected to another device</string>
+    <string name="disconnect">Disconnect headphones</string>
+    <string name="connect_here">Connect to this device</string>
+    <string name="this_device">%1$s (this device)</string>
+    <string name="headphones_connected">Headphones connected</string>
+    <string name="available">Available</string>
+    <string name="via_shortcuts">Via Shortcuts app</string>
+    <string name="last_seen">Last seen %1$s</string>
+    <string name="active">Active</string>
+    <string name="charging">charging</string>
+    <string name="ago_s">%1$d s ago</string>
+    <string name="ago_min">%1$d min ago</string>
+    <string name="ago_h">%1$d h ago</string>
+    <string name="airpods_nearby">AirPods nearby</string>
+    <string name="ev_manual">Connected manually</string>
+    <string name="manual_disconnect">manual disconnect</string>
+    <string name="ev_moved">Moved to %1$s</string>
+    <string name="ev_received">Received from %1$s in %2$.1f s</string>
+    <string name="ev_connected">Connected in %1$.1f s</string>
+    <string name="balloon_connected">Headphones connected to this device</string>
+</resources>
