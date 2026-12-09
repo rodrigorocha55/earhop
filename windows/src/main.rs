@@ -221,10 +221,10 @@ mod win {
     }
 
     /// Espera a música ficar ativa, registrando quando cada perfil liga.
-    /// Se nada acontecer em 4 s, reenvia o pedido uma vez.
+    /// (Sem reenvio: reenviar no meio da conexão a reinicia e atrasa tudo.)
     fn wait_connected(needle: &str, limit: Duration) -> Option<Duration> {
         let t = Instant::now();
-        let (mut hs_seen, mut retried) = (false, false);
+        let mut hs_seen = false;
         while t.elapsed() < limit {
             let (music, hs) = profile_states(needle);
             if hs && !hs_seen {
@@ -234,11 +234,6 @@ mod win {
             if music {
                 log!("  música ativa em {} ms", t.elapsed().as_millis());
                 return Some(t.elapsed());
-            }
-            if !retried && t.elapsed() > Duration::from_secs(4) {
-                retried = true;
-                log!("  nada em 4 s — reenviando pedido de conexão");
-                connect(needle);
             }
             thread::sleep(Duration::from_millis(250));
         }
@@ -360,7 +355,7 @@ mod win {
         let t_cmd = t0.elapsed();
 
         // 4) espera conectar e retoma
-        match wait_connected(needle, Duration::from_secs(10)) {
+        match wait_connected(needle, Duration::from_secs(20)) {
             Some(_) => {
                 thread::sleep(Duration::from_millis(250)); // Windows troca a saída padrão
                 if let Some(s) = &session {
@@ -374,7 +369,7 @@ mod win {
                 );
             }
             None => {
-                log!("não conectou em 10 s — retomando assim mesmo");
+                log!("não conectou em 20 s — retomando assim mesmo");
                 if let Some(s) = &session {
                     let _ = s.TryPlayAsync().and_then(|op| op.join());
                 }
@@ -480,9 +475,9 @@ mod win {
                 let t = Instant::now();
                 broadcast(&format!("CLAIM {}", host_name()));
                 if connect(&needle) {
-                    match wait_connected(&needle, Duration::from_secs(10)) {
+                    match wait_connected(&needle, Duration::from_secs(20)) {
                         Some(_) => println!("Conectado em {} ms", t.elapsed().as_millis()),
-                        None => println!("Comando enviado, mas não conectou em 10 s"),
+                        None => println!("Comando enviado, mas não conectou em 20 s"),
                     }
                 } else {
                     println!("Nenhum dispositivo com \"{needle}\". Rode `airswitch list`.");
