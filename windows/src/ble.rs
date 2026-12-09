@@ -101,6 +101,12 @@ impl Stabilizer {
                 self.hist.iter_mut().for_each(|h| h.clear());
                 self.flags.iter_mut().for_each(|h| h.clear());
             }
+            // mesmo aparelho, mas parado há mais de 15 s (estojo fechado): começa do zero,
+            // para o valor novo aparecer já na primeira leitura
+            Some((_, _, seen)) if seen.elapsed() > Duration::from_secs(15) => {
+                self.hist.iter_mut().for_each(|h| h.clear());
+                self.flags.iter_mut().for_each(|h| h.clear());
+            }
             _ => {}
         }
         self.locked = Some((addr, st.rssi, now));
@@ -140,13 +146,23 @@ static STAB: Mutex<Stabilizer> = Mutex::new(Stabilizer::new());
 #[cfg(windows)]
 pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> windows::core::Result<()> {
     use windows::Devices::Bluetooth::Advertisement::{
-        BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode,
+        BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEManufacturerData,
+        BluetoothLEScanningMode,
     };
     use windows::Foundation::TypedEventHandler;
-    use windows::Storage::Streams::DataReader;
+    use windows::Storage::Streams::{DataReader, DataWriter};
 
     let watcher = BluetoothLEAdvertisementWatcher::new()?;
-    watcher.SetScanningMode(BluetoothLEScanningMode::Passive)?;
+    // Varredura ativa: o Windows escaneia com mais frequência, e a bateria aparece mais rápido
+    // ao abrir o estojo. O filtro (Apple, tipo 0x07) deixa o rádio descartar o resto sozinho.
+    watcher.SetScanningMode(BluetoothLEScanningMode::Active)?;
+    let _ = watcher.SetAllowExtendedAdvertisements(true);
+    {
+        let w = DataWriter::new()?;
+        w.WriteBytes(&[0x07])?;
+        let md = BluetoothLEManufacturerData::Create(0x004C, &w.DetachBuffer()?)?;
+        watcher.AdvertisementFilter()?.Advertisement()?.ManufacturerData()?.Append(&md)?;
+    }
     watcher.Received(&TypedEventHandler::<BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementReceivedEventArgs>::new(
         move |_, args| {
             let args = args.ok()?;
