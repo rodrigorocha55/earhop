@@ -365,10 +365,10 @@ unsafe fn paint_panel(hwnd: HWND) {
             let (cx, cy, cw) = (16.0 * s, 52.0 * s, (PANEL_W - 32.0) * s);
             g.fill_rr(cx, cy, cw, 146.0 * s, 6.0 * s, C_CARD);
             let here = here();
-            g.dot(cx + 18.0 * s, cy + 22.0 * s, 4.0 * s, if here { C_OK } else { 0xFF7A7A7A });
-            g.text(if here { tr("Conectado a este computador", "Connected to this PC") } else { tr("Conectado a outro dispositivo", "Connected to another device") }, cx + 30.0 * s, cy + 12.0 * s, 200.0 * s, 14.0 * s, true, C_TEXT, 0);
+            g.dot(cx + 18.0 * s, cy + 18.0 * s, 4.0 * s, if here { C_OK } else { 0xFF7A7A7A });
+            g.text(if here { tr("Conectado a este computador", "Connected to this PC") } else { tr("Conectado a outro dispositivo", "Connected to another device") }, cx + 30.0 * s, cy + 8.0 * s, cw - 44.0 * s, 14.0 * s, true, C_TEXT, 0);
             if let Some(ev) = last_event() {
-                g.text(&ev, cx + 150.0 * s, cy + 14.0 * s, cw - 164.0 * s, 11.0 * s, false, C_MUTED, 2);
+                g.text(&ev, cx + 30.0 * s, cy + 27.0 * s, cw - 44.0 * s, 11.0 * s, false, C_MUTED, 0);
             }
             let st: PodsStatus = ble::fresh().unwrap_or_default();
             let tiles = [

@@ -104,7 +104,7 @@ class Stabilizer {
 /** Último estado conhecido (compartilhado com a tela). */
 object PodsState {
     @Volatile var last: PodsStatus? = null
-    fun fresh(): PodsStatus? = last?.takeIf { System.currentTimeMillis() - it.at < 30_000 }
+    fun fresh(): PodsStatus? = last?.takeIf { System.currentTimeMillis() - it.at < 600_000 } // última leitura confiável (até 10 min)
 }
 
 /**
@@ -117,6 +117,7 @@ class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, B
     private var lastStrongAt = 0L
     private var lastLid: Int? = null
     private var lastNotice = 0L
+    private var lastOpenAt = 0L
     private val stab = Stabilizer()
 
     fun start() {
@@ -138,8 +139,13 @@ class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, B
                 if (r.rssi > -60) {
                     val changed = lastLid == null || lastLid != lid
                     lastLid = lid
+                    if (changed) lastOpenAt = now
                     if (changed && now - lastNotice > 60_000) { appeared = true; lastNotice = now }
                 }
+                // com o estojo fechado o anúncio traz bateria errada: só confia logo após abrir a tampa (45 s)
+                // ou com algum fone no ouvido
+                val trusted = st.inEarLeft || st.inEarRight || now - lastOpenAt < 45_000
+                if (!trusted) return
                 val shown = stab.feed(r.device.address, st)
                 if (shown != null || appeared) onStatus(shown ?: PodsState.last ?: st, appeared)
             }

@@ -15,6 +15,8 @@ pub struct PodsStatus {
     pub charging_left: bool,
     pub charging_right: bool,
     pub charging_case: bool,
+    /// algum fone está no ouvido (fora do estojo)
+    pub in_ear: bool,
     pub rssi: i16,
 }
 
@@ -34,6 +36,7 @@ pub fn parse(d: &[u8], rssi: i16) -> Option<PodsStatus> {
         charging_left: flags & (if flip { 0b10 } else { 0b01 }) != 0,
         charging_right: flags & (if flip { 0b01 } else { 0b10 }) != 0,
         charging_case: flags & 0b100 != 0,
+        in_ear: status & 0x0A != 0,
         rssi,
     })
 }
@@ -51,8 +54,16 @@ static LAST_STRONG: Mutex<Option<Instant>> = Mutex::new(None);
 struct LidWatch {
     lid: Option<u8>,
     last_notice: Option<Instant>,
+    /// quando a tampa foi aberta pela última vez
+    last_open: Option<Instant>,
 }
-static LID: Mutex<LidWatch> = Mutex::new(LidWatch { lid: None, last_notice: None });
+static LID: Mutex<LidWatch> = Mutex::new(LidWatch { lid: None, last_notice: None, last_open: None });
+
+/// Com o estojo fechado, o anúncio traz valores de bateria que não batem com os reais.
+/// Só aceitamos leituras logo depois de abrir a tampa (45 s) ou com algum fone no ouvido.
+fn reading_trusted(w: &LidWatch, st: &PodsStatus, now: Instant) -> bool {
+    st.in_ear || w.last_open.map(|t| now - t < Duration::from_secs(45)).unwrap_or(false)
+}
 
 /// Devolve true se este anúncio indica que a tampa acabou de ser aberta.
 fn lid_opened(w: &mut LidWatch, lid: u8, now: Instant) -> bool {
@@ -61,6 +72,9 @@ fn lid_opened(w: &mut LidWatch, lid: u8, now: Instant) -> bool {
         Some(prev) => prev != lid,
     };
     w.lid = Some(lid);
+    if changed {
+        w.last_open = Some(now);
+    }
     let cooled = w.last_notice.map(|t| now - t > Duration::from_secs(60)).unwrap_or(true);
     if changed && cooled {
         w.last_notice = Some(now);
@@ -70,12 +84,12 @@ fn lid_opened(w: &mut LidWatch, lid: u8, now: Instant) -> bool {
     }
 }
 
-/// Último estado lido há menos de 30 s.
+/// Último estado confiável lido há menos de 10 min (o estojo fechado não atualiza a leitura).
 pub fn fresh() -> Option<PodsStatus> {
     LAST.lock()
         .ok()?
         .as_ref()
-        .filter(|l| l.at.elapsed() < Duration::from_secs(30))
+        .filter(|l| l.at.elapsed() < Duration::from_secs(600))
         .map(|l| l.status)
 }
 
@@ -156,6 +170,7 @@ impl Stabilizer {
             charging_left: Self::mode_bool(&self.flags[0]),
             charging_right: Self::mode_bool(&self.flags[1]),
             charging_case: Self::mode_bool(&self.flags[2]),
+            in_ear: st.in_ear,
             rssi: st.rssi,
         };
         *LAST.lock().unwrap() = Some(Last { status: out, at: now });
@@ -209,7 +224,14 @@ pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> wi
                         *LAST_STRONG.lock().unwrap() = Some(now);
                     }
                     // só o fone que está perto conta para o aviso (evita o de outra pessoa)
-                    let appeared = rssi > -60 && lid_opened(&mut LID.lock().unwrap(), bytes[8], now);
+                    let (appeared, trusted) = {
+                        let mut w = LID.lock().unwrap();
+                        let appeared = rssi > -60 && lid_opened(&mut w, bytes[8], now);
+                        (appeared, reading_trusted(&w, &st, now))
+                    };
+                    if !trusted {
+                        continue; // estojo fechado: ignora esta leitura e mantém a última boa
+                    }
                     let addr = args.BluetoothAddress().unwrap_or(0);
                     let changed = STAB.lock().unwrap().feed(addr, st);
                     if let Some(shown) = changed {
@@ -236,7 +258,7 @@ mod tests {
 
     #[test]
     fn aviso_so_quando_a_tampa_abre() {
-        let mut w = LidWatch { lid: None, last_notice: None };
+        let mut w = LidWatch { lid: None, last_notice: None, last_open: None };
         let t0 = Instant::now();
         assert!(lid_opened(&mut w, 0x31, t0)); // primeira vez
         for k in 1..10 {
@@ -245,6 +267,18 @@ mod tests {
         }
         assert!(lid_opened(&mut w, 0x32, t0 + Duration::from_secs(800))); // abriu
         assert!(!lid_opened(&mut w, 0x33, t0 + Duration::from_secs(820))); // de novo em menos de 1 min
+    }
+
+    #[test]
+    fn ignora_leitura_do_estojo_fechado() {
+        let mut w = LidWatch { lid: None, last_notice: None, last_open: None };
+        let t0 = Instant::now();
+        let fechado = PodsStatus::default();
+        let no_ouvido = PodsStatus { in_ear: true, ..Default::default() };
+        lid_opened(&mut w, 0x10, t0);
+        assert!(reading_trusted(&w, &fechado, t0 + Duration::from_secs(10))); // logo após abrir
+        assert!(!reading_trusted(&w, &fechado, t0 + Duration::from_secs(120))); // estojo já fechado
+        assert!(reading_trusted(&w, &no_ouvido, t0 + Duration::from_secs(120))); // fone em uso
     }
 
     #[test]
