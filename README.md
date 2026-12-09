@@ -108,6 +108,10 @@ gradle assembleDebug
 - ToothTray: the `KSPROPERTY_ONESHOT_RECONNECT` technique on Windows.
 - Icons inside the apps: [Lucide](https://lucide.dev) (ISC license).
 
+## Code signing
+
+See the [code signing policy](CODE_SIGNING_POLICY.md).
+
 ## License
 
 [GPL-3.0](LICENSE). You can use, study, change and share EarHop. If you distribute a modified version, you must share its source code under the same license.
