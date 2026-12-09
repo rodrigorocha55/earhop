@@ -1,0 +1,113 @@
+package dev.rodrigo.airswitch
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+
+/**
+ * Protótipo de viabilidade: o Tab consegue puxar/soltar o AirPods sozinho?
+ * Usa os métodos ocultos connect()/disconnect() dos perfis A2DP (música) e
+ * HEADSET (viva-voz), chamados por reflexão.
+ */
+@SuppressLint("MissingPermission")
+class MainActivity : Activity() {
+
+    private val profiles = mutableMapOf<Int, BluetoothProfile>()
+    private lateinit var logView: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        HiddenApiBypass.addHiddenApiExemptions("")
+
+        logView = TextView(this).apply { textSize = 14f; setPadding(32, 32, 32, 32) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 64, 32, 32)
+            addView(Button(context).apply { text = "Conectar AirPods"; setOnClickListener { act(true) } })
+            addView(Button(context).apply { text = "Desconectar AirPods"; setOnClickListener { act(false) } })
+            addView(Button(context).apply { text = "Status"; setOnClickListener { status() } })
+            addView(ScrollView(context).apply { addView(logView) })
+        }
+        setContentView(root)
+
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
+        } else {
+            initProfiles()
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) initProfiles()
+        else log("Sem permissão de Bluetooth — o app não funciona sem ela.")
+    }
+
+    private fun adapter() = getSystemService(BluetoothManager::class.java).adapter
+
+    private fun initProfiles() {
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                profiles[profile] = proxy
+                log("Perfil pronto: ${name(profile)}")
+            }
+            override fun onServiceDisconnected(profile: Int) {
+                profiles.remove(profile)
+            }
+        }
+        adapter().getProfileProxy(this, listener, BluetoothProfile.A2DP)
+        adapter().getProfileProxy(this, listener, BluetoothProfile.HEADSET)
+    }
+
+    private fun airpods(): BluetoothDevice? =
+        adapter().bondedDevices.firstOrNull { it.name?.contains("AirPods", ignoreCase = true) == true }
+
+    private fun act(connect: Boolean) {
+        val dev = airpods() ?: return log("AirPods não está pareado com o Tab.")
+        val method = if (connect) "connect" else "disconnect"
+        // Ordem: viva-voz primeiro e música por último ao conectar.
+        val order = if (connect) listOf(BluetoothProfile.HEADSET, BluetoothProfile.A2DP)
+                    else listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
+        for (p in order) {
+            val proxy = profiles[p] ?: run { log("${name(p)}: perfil ainda não carregou"); continue }
+            try {
+                val m = proxy.javaClass.getMethod(method, BluetoothDevice::class.java)
+                val ok = m.invoke(proxy, dev)
+                log("${name(p)} $method → $ok")
+            } catch (e: Throwable) {
+                val cause = (e.cause ?: e)
+                log("${name(p)} $method FALHOU: ${cause.javaClass.simpleName}: ${cause.message}")
+            }
+        }
+    }
+
+    private fun status() {
+        val dev = airpods() ?: return log("AirPods não está pareado com o Tab.")
+        for ((p, proxy) in profiles) {
+            val s = when (proxy.getConnectionState(dev)) {
+                BluetoothProfile.STATE_CONNECTED -> "conectado"
+                BluetoothProfile.STATE_CONNECTING -> "conectando"
+                BluetoothProfile.STATE_DISCONNECTING -> "desconectando"
+                else -> "desconectado"
+            }
+            log("${name(p)}: $s")
+        }
+    }
+
+    private fun name(p: Int) = when (p) {
+        BluetoothProfile.A2DP -> "Música (A2DP)"
+        BluetoothProfile.HEADSET -> "Viva-voz (HFP)"
+        else -> "Perfil $p"
+    }
+
+    private fun log(msg: String) = runOnUiThread { logView.append("$msg\n") }
+}
