@@ -55,6 +55,48 @@ object ProximityParser {
     }
 }
 
+/**
+ * Estabiliza as leituras: o AirPods alterna qual fone transmite e às vezes manda valores
+ * desconhecidos; mostra a moda das últimas leituras, só do aparelho com sinal mais forte.
+ */
+class Stabilizer {
+    private var locked: Triple<String, Int, Long>? = null
+    private val hist = List(3) { ArrayDeque<Int>() }
+    private val flags = List(3) { ArrayDeque<Boolean>() }
+    private var shown: PodsStatus? = null
+
+    private fun mode(h: ArrayDeque<Int>): Int? = h.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    private fun majority(h: ArrayDeque<Boolean>) = h.count { it } * 2 > h.size
+
+    /** Devolve o novo estado só quando o que se mostra mudou. */
+    @Synchronized
+    fun feed(addr: String, st: PodsStatus): PodsStatus? {
+        val now = System.currentTimeMillis()
+        val l = locked
+        if (l != null && l.first != addr) {
+            if (now - l.third < 20_000 && st.rssi < l.second + 10) return null
+            hist.forEach { it.clear() }; flags.forEach { it.clear() }
+        }
+        locked = Triple(addr, st.rssi, now)
+        listOf(st.left, st.right, st.case).forEachIndexed { i, v ->
+            if (v != null) { hist[i].addLast(v); if (hist[i].size > 7) hist[i].removeFirst() }
+        }
+        listOf(st.chargingLeft, st.chargingRight, st.chargingCase).forEachIndexed { i, f ->
+            flags[i].addLast(f); if (flags[i].size > 7) flags[i].removeFirst()
+        }
+        val out = st.copy(
+            left = mode(hist[0]), right = mode(hist[1]), case = mode(hist[2]),
+            chargingLeft = majority(flags[0]), chargingRight = majority(flags[1]), chargingCase = majority(flags[2]),
+        )
+        PodsState.last = out
+        val old = shown
+        shown = out
+        val same = old != null && old.left == out.left && old.right == out.right && old.case == out.case &&
+            old.chargingLeft == out.chargingLeft && old.chargingRight == out.chargingRight && old.chargingCase == out.chargingCase
+        return if (same) null else out
+    }
+}
+
 /** Último estado conhecido (compartilhado com a tela). */
 object PodsState {
     @Volatile var last: PodsStatus? = null
@@ -69,6 +111,7 @@ object PodsState {
 class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, Boolean) -> Unit) {
     private var cb: ScanCallback? = null
     private var lastStrongAt = 0L
+    private val stab = Stabilizer()
 
     fun start() {
         val scanner = ctx.getSystemService(BluetoothManager::class.java).adapter?.bluetoothLeScanner ?: return
@@ -85,8 +128,8 @@ class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, B
                 // "apareceu agora" = sinal forte depois de 30 s sem ver o fone (ex.: abriu o estojo)
                 val appeared = now - lastStrongAt > 30_000 && r.rssi > -60
                 if (r.rssi > -60) lastStrongAt = now
-                PodsState.last = st
-                onStatus(st, appeared)
+                val shown = stab.feed(r.device.address, st)
+                if (shown != null || appeared) onStatus(shown ?: PodsState.last ?: st, appeared)
             }
         }
         try {
