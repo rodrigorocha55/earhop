@@ -10,7 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="art/demo-en.gif" width="800" alt="Animation: pressing play on the PC, tablet and iPhone moves the headphones to that device">
+  <img src="art/demo-en.gif" width="720" alt="Animation: pressing play on the PC, tablet and iPhone moves the headphones to that device">
+<br>
+  <a href="art/earhop-demo-en.mp4">▶ Watch with sound (10 s)</a>
 </p>
 
 <p align="center">
