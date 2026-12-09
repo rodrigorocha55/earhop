@@ -450,16 +450,25 @@ unsafe fn round_corners(hwnd: HWND) {
     }
 }
 
-unsafe fn show_panel() {
-    let Some(p) = hwnd_of(&PANEL) else { return };
+static LAST_H: AtomicU32 = AtomicU32::new(0);
+
+unsafe fn place_panel(p: HWND) {
     let s = scale();
     let (w, h) = ((PANEL_W * s) as i32, (panel_height() * s) as i32);
+    LAST_H.store(h as u32, Ordering::Relaxed);
     let a = work_area();
+    unsafe {
+        let _ = SetWindowPos(p, Some(HWND_TOPMOST), a.right - w - (12.0 * s) as i32, a.bottom - h - (12.0 * s) as i32, w, h, SWP_SHOWWINDOW);
+    }
+}
+
+unsafe fn show_panel() {
+    let Some(p) = hwnd_of(&PANEL) else { return };
     unsafe {
         if let Some(t) = hwnd_of(&TOAST) {
             let _ = ShowWindow(t, SW_HIDE);
         }
-        let _ = SetWindowPos(p, Some(HWND_TOPMOST), a.right - w - (12.0 * s) as i32, a.bottom - h - (12.0 * s) as i32, w, h, SWP_SHOWWINDOW);
+        place_panel(p);
         let _ = SetForegroundWindow(p);
         let _ = InvalidateRect(Some(p), None, false);
         SetTimer(Some(p), TIMER_TICK, 1000, None);
@@ -594,7 +603,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_REFRESH => {
                 tray(hwnd, NIM_MODIFY);
                 if IsWindowVisible(hwnd).as_bool() {
-                    show_panel(); // a altura pode mudar com novos aparelhos
+                    // só reposiciona se a altura mudou (novo aparelho); senão apenas redesenha
+                    let h = (panel_height() * scale()) as i32;
+                    if h != LAST_H.load(Ordering::Relaxed) as i32 {
+                        place_panel(hwnd);
+                    }
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
                 LRESULT(0)
             }

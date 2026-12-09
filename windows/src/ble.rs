@@ -54,6 +54,89 @@ pub fn fresh() -> Option<PodsStatus> {
         .map(|l| l.status)
 }
 
+/// Estabiliza as leituras: o AirPods alterna qual fone transmite e às vezes manda
+/// valores "desconhecidos"; aqui fica a moda das últimas leituras de cada campo,
+/// só do aparelho com sinal mais forte (para não misturar com o fone de outra pessoa).
+pub struct Stabilizer {
+    locked: Option<(u64, i16, Instant)>, // endereço, sinal, visto por último
+    hist: [std::collections::VecDeque<u8>; 3],
+    flags: [std::collections::VecDeque<bool>; 3],
+    shown: Option<PodsStatus>,
+}
+
+impl Stabilizer {
+    pub const fn new() -> Self {
+        Self {
+            locked: None,
+            hist: [std::collections::VecDeque::new(), std::collections::VecDeque::new(), std::collections::VecDeque::new()],
+            flags: [std::collections::VecDeque::new(), std::collections::VecDeque::new(), std::collections::VecDeque::new()],
+            shown: None,
+        }
+    }
+
+    fn mode_u8(h: &std::collections::VecDeque<u8>) -> Option<u8> {
+        let mut best: Option<(u8, usize)> = None;
+        for v in h {
+            let n = h.iter().filter(|x| *x == v).count();
+            if best.map(|(_, bn)| n > bn).unwrap_or(true) {
+                best = Some((*v, n));
+            }
+        }
+        best.map(|(v, _)| v)
+    }
+
+    fn mode_bool(h: &std::collections::VecDeque<bool>) -> bool {
+        h.iter().filter(|b| **b).count() * 2 > h.len()
+    }
+
+    /// Recebe uma leitura; devolve o novo estado só quando o que se mostra mudou.
+    pub fn feed(&mut self, addr: u64, st: PodsStatus) -> Option<PodsStatus> {
+        let now = Instant::now();
+        match self.locked {
+            Some((a, rssi, seen)) if a != addr => {
+                // troca de aparelho só se o atual sumiu ou o novo está bem mais perto
+                if seen.elapsed() < Duration::from_secs(20) && st.rssi < rssi + 10 {
+                    return None;
+                }
+                self.hist.iter_mut().for_each(|h| h.clear());
+                self.flags.iter_mut().for_each(|h| h.clear());
+            }
+            _ => {}
+        }
+        self.locked = Some((addr, st.rssi, now));
+        for (i, v) in [st.left, st.right, st.case].into_iter().enumerate() {
+            if let Some(v) = v {
+                self.hist[i].push_back(v);
+                if self.hist[i].len() > 7 {
+                    self.hist[i].pop_front();
+                }
+            }
+        }
+        for (i, f) in [st.charging_left, st.charging_right, st.charging_case].into_iter().enumerate() {
+            self.flags[i].push_back(f);
+            if self.flags[i].len() > 7 {
+                self.flags[i].pop_front();
+            }
+        }
+        let out = PodsStatus {
+            left: Self::mode_u8(&self.hist[0]),
+            right: Self::mode_u8(&self.hist[1]),
+            case: Self::mode_u8(&self.hist[2]),
+            charging_left: Self::mode_bool(&self.flags[0]),
+            charging_right: Self::mode_bool(&self.flags[1]),
+            charging_case: Self::mode_bool(&self.flags[2]),
+            rssi: st.rssi,
+        };
+        *LAST.lock().unwrap() = Some(Last { status: out, at: now });
+        let changed = self.shown.map(|s| (s.left, s.right, s.case, s.charging_left, s.charging_right, s.charging_case)
+            != (out.left, out.right, out.case, out.charging_left, out.charging_right, out.charging_case)).unwrap_or(true);
+        self.shown = Some(out);
+        changed.then_some(out)
+    }
+}
+
+static STAB: Mutex<Stabilizer> = Mutex::new(Stabilizer::new());
+
 #[cfg(windows)]
 pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> windows::core::Result<()> {
     use windows::Devices::Bluetooth::Advertisement::{
@@ -87,8 +170,15 @@ pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> wi
                         *strong = Some(now);
                     }
                     drop(strong);
-                    *LAST.lock().unwrap() = Some(Last { status: st, at: now });
-                    on_status(st, appeared);
+                    let addr = args.BluetoothAddress().unwrap_or(0);
+                    let changed = STAB.lock().unwrap().feed(addr, st);
+                    if let Some(shown) = changed {
+                        on_status(shown, appeared);
+                    } else if appeared {
+                        if let Some(shown) = fresh() {
+                            on_status(shown, true);
+                        }
+                    }
                 }
             }
             Ok(())
@@ -122,5 +212,32 @@ mod tests {
         assert_eq!(s.left, Some(90)); // sem flip: esquerdo no nibble baixo
         assert_eq!(s.right, None);
         assert_eq!(s.case, None);
+    }
+}
+
+#[cfg(test)]
+mod stab_tests {
+    use super::*;
+
+    fn st(l: Option<u8>, r: Option<u8>, rssi: i16) -> PodsStatus {
+        PodsStatus { left: l, right: r, case: Some(50), rssi, ..Default::default() }
+    }
+
+    #[test]
+    fn leituras_alternadas_nao_piscam() {
+        let mut s = Stabilizer::new();
+        assert!(s.feed(1, st(Some(80), Some(70), -50)).is_some()); // primeira mostra
+        // ruído: uma leitura trocada não muda o que se mostra
+        assert!(s.feed(1, st(Some(70), Some(80), -50)).is_none());
+        assert!(s.feed(1, st(Some(80), Some(70), -50)).is_none());
+        assert!(s.feed(1, st(None, None, -50)).is_none());
+    }
+
+    #[test]
+    fn ignora_outro_aparelho_mais_longe() {
+        let mut s = Stabilizer::new();
+        s.feed(1, st(Some(80), Some(70), -50));
+        assert!(s.feed(2, st(Some(10), Some(10), -55)).is_none());
+        assert_eq!(fresh().unwrap().left, Some(80));
     }
 }
