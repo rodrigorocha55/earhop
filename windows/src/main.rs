@@ -262,9 +262,32 @@ mod win {
         last_claim_ms: AtomicU64,
     }
 
+    /// Pausa tudo que estiver tocando neste PC (antes de soltar o fone,
+    /// para o som não sair pelos alto-falantes).
+    fn pause_all() -> usize {
+        let Ok(mgr) = MediaManager::RequestAsync().and_then(|op| op.join()) else { return 0 };
+        let Ok(sessions) = mgr.GetSessions() else { return 0 };
+        let mut n = 0;
+        for s in &sessions {
+            let playing = s
+                .GetPlaybackInfo()
+                .and_then(|i| i.PlaybackStatus())
+                .map(|st| st == PlaybackStatus::Playing)
+                .unwrap_or(false);
+            if playing && s.TryPauseAsync().and_then(|op| op.join()).unwrap_or(false) {
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn release(needle: &str, why: &str) {
         let t = Instant::now();
         if is_connected(needle) {
+            let paused = pause_all();
+            if paused > 0 {
+                log!("pausei {paused} app(s)");
+            }
             disconnect(needle);
             log!("soltei o fone ({why}) — comando em {} ms", t.elapsed().as_millis());
         } else {
