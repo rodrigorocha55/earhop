@@ -40,7 +40,7 @@ object AgentLog {
  *  - ao receber CLAIM de outro aparelho, solta o fone na hora.
  */
 @SuppressLint("MissingPermission")
-class Agent(private val ctx: Context) {
+class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     companion object {
         const val UDP_PORT = 47800
         const val ME = "TAB"
@@ -154,6 +154,8 @@ class Agent(private val ctx: Context) {
                     }
                     if (isConnected()) {
                         val t = System.currentTimeMillis()
+                        val paused = pauseAll()
+                        if (paused > 0) AgentLog.add("pausei $paused app(s)")
                         disconnect()
                         AgentLog.add("soltei o fone ($who) em ${System.currentTimeMillis() - t} ms")
                     }

@@ -28,7 +28,7 @@ class MediaWatcher : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        agent = Agent(this).also { it.start() }
+        agent = Agent(this, ::pausePlaying).also { it.start() }
         val msm = getSystemService(MediaSessionManager::class.java)
         val me = ComponentName(this, MediaWatcher::class.java)
         msm.addOnActiveSessionsChangedListener(sessionsListener, me, main)
@@ -42,6 +42,18 @@ class MediaWatcher : NotificationListenerService() {
         watched.clear()
         agent?.stop()
         agent = null
+    }
+
+    /** Pausa tudo que estiver tocando (chamado ao soltar o fone). */
+    private fun pausePlaying(): Int {
+        var n = 0
+        for ((c, _) in watched.values.toList()) {
+            if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                c.transportControls.pause()
+                n++
+            }
+        }
+        return n
     }
 
     private fun rewatch(list: List<MediaController>) {
