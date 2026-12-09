@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="art/demo-en.gif" width="800" alt="Animation: pressing play on the PC, tablet and iPhone moves the headphones to that device">
+</p>
+
+<p align="center">
   English · <a href="README.pt-BR.md">Português</a>
 </p>
 

@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="art/demo-pt.gif" width="800" alt="Animação: ao iniciar a reprodução no notebook, no tablet e no iPhone, o fone passa para o dispositivo">
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · Português
 </p>
 
