@@ -57,3 +57,42 @@
 - Lançar versões com frequência (sinal de projeto vivo), changelog curto.
 - Agradecer contribuidores no README.
 - Acompanhar os critérios do Claude for Open Source (20+ colaboradores externos com PR aceito em 12 meses; atividade nos últimos 90 dias).
+
+## Textos prontos para o lançamento (em inglês)
+
+### Hacker News
+
+**Título:** `Show HN: EarHop – Automatic headphone switching between iPhone, Android and Windows`
+
+**Link:** https://github.com/rodrigorocha55/earhop
+
+**Primeiro comentário (do autor):**
+
+> Hi HN! I program CNC machines for a living and use an iPhone, an Android tablet and a Windows laptop at the same time. My AirPods only switch automatically between Apple devices, so I was reconnecting them by hand many times a day.
+>
+> EarHop does the switching in software. When media starts playing on a device, it tells the others on the local network, the device that has the headphones pauses and disconnects, and the new one connects. It takes about 3 seconds, which is the Bluetooth reconnect time.
+>
+> - Windows: Rust, using KSPROPERTY_ONESHOT_RECONNECT through IKsControl and the system media controls.
+> - Android: a notification listener to see playback, and the hidden BluetoothA2dp.connect() (idea from CAPod).
+> - iPhone: no app; a Shortcut with "Set Playback Destination".
+> - Devices only accept messages signed with a shared group code (HMAC-SHA256). No server, no account.
+>
+> It's an early preview, GPL-3.0. I'd love feedback, and reports from people with other headphones (Galaxy Buds, Sony, Pixel Buds…).
+
+### Reddit (r/airpods, r/Android, r/Windows11, r/opensource, r/SideProject)
+
+**Título:** `I made a free, open-source app so my AirPods switch automatically between my iPhone, Android tablet and Windows laptop`
+
+> Apple's automatic switching only works between Apple devices, and I use all three at the same time. So I built EarHop: press play on any device and the headphones move to it in about 3 seconds. The device you left pauses on its own.
+>
+> - Windows installer and Android APK on GitHub; the iPhone only needs a Shortcut.
+> - Works with any Bluetooth headphones (battery levels for AirPods).
+> - Local network only, no account, no data collection. GPL-3.0.
+>
+> It's an early preview, so feedback and bug reports are very welcome: https://github.com/rodrigorocha55/earhop
+
+Ajustar em cada comunidade: no r/Android, destacar o app Android; no r/Windows11, o instalador e a bandeja; no r/airpods, a troca com o iPhone. Ler as regras de autopromoção de cada uma antes de postar.
+
+### X / Bluesky (com o vídeo `art/earhop-demo-en.mp4`)
+
+> AirPods auto-switching, now between iPhone, Android and Windows. Press play anywhere, the headphones follow. Free and open source: https://github.com/rodrigorocha55/earhop
