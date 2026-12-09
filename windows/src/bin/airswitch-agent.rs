@@ -40,7 +40,7 @@ fn main() {
     }
 
     // agente (rede, mídia, Bluetooth) em outra thread
-    let needle = std::env::args().nth(1).unwrap_or_else(|| "AirPods".into());
+    let needle = win::headset();
     std::thread::spawn(move || {
         win::com_init();
         if let Err(e) = win::agent(needle) {

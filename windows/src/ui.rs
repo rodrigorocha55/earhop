@@ -35,6 +35,7 @@ const ID_AUTO: usize = 3;
 const ID_LOG: usize = 4;
 const ID_QUIT: usize = 5;
 const ID_GROUP: usize = 6;
+const ID_HEADSET0: usize = 200; // 200.. = fones da lista
 const TIMER_HIDE: usize = 1;
 const TIMER_TICK: usize = 2;
 const PANEL_W: f32 = 380.0;
@@ -554,6 +555,20 @@ unsafe fn menu(hwnd: HWND) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let auto = if win::AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING | auto, ID_AUTO, w!("Troca automática"));
+        // submenu com os fones pareados; o atual fica marcado
+        let choices = win::headset_choices();
+        let current = win::headset();
+        if let Ok(sub) = CreatePopupMenu() {
+            if choices.is_empty() {
+                let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, w!("Nenhum fone Bluetooth pareado"));
+            }
+            for (i, c) in choices.iter().enumerate().take(50) {
+                let t = wide(c);
+                let mark = if c.to_lowercase().contains(&current.to_lowercase()) { MF_CHECKED } else { MF_UNCHECKED };
+                let _ = AppendMenuW(sub, MF_STRING | mark, ID_HEADSET0 + i, PCWSTR(t.as_ptr()));
+            }
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Fone"));
+        }
         let _ = AppendMenuW(m, MF_STRING, ID_GROUP, w!("Código do grupo…"));
         let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Abrir registro (log)"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
@@ -568,6 +583,18 @@ unsafe fn menu(hwnd: HWND) {
             ID_RELEASE => win::manual_release(),
             ID_AUTO => win::set_auto(!win::AUTO.load(Ordering::Relaxed)),
             ID_GROUP => open_group_window(),
+            c if c >= ID_HEADSET0 && c < ID_HEADSET0 + choices.len() => {
+                let name = &choices[c - ID_HEADSET0];
+                if !name.to_lowercase().contains(&current.to_lowercase()) {
+                    win::set_headset(name);
+                    // reinicia para o agente passar a usar o fone novo
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg("--restart").spawn();
+                    }
+                    tray(hwnd, NIM_DELETE);
+                    PostQuitMessage(0);
+                }
+            }
             ID_LOG => {
                 let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
                 let _ = std::process::Command::new("notepad").arg(format!("{base}\\airswitch\\agent.log")).spawn();
@@ -675,7 +702,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// (útil quando o usuário clica no atalho do menu Iniciar com o EarHop já aberto).
 pub fn already_running() -> bool {
     unsafe {
-        let h = CreateMutexW(None, false, w!("Local\\EarHopAgent"));
+        // reiniciando (troca de fone): espera a cópia antiga fechar
+        let restarting = std::env::args().any(|a| a == "--restart");
+        let mut h = CreateMutexW(None, false, w!("Local\\EarHopAgent"));
+        for _ in 0..50 {
+            if !(restarting && GetLastError() == ERROR_ALREADY_EXISTS) {
+                break;
+            }
+            if let Ok(old) = h {
+                let _ = CloseHandle(old);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            h = CreateMutexW(None, false, w!("Local\\EarHopAgent"));
+        }
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(hw) = FindWindowW(w!("EarHopWindow"), PCWSTR::null()) {
                 let _ = PostMessageW(Some(hw), WM_SHOW_PANEL, WPARAM(0), LPARAM(0));

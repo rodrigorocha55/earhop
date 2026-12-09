@@ -112,6 +112,33 @@ pub mod win {
         true
     }
 
+    /// Nome (ou parte do nome) do fone controlado. Padrão: "AirPods".
+    pub fn headset() -> String {
+        read_config().get("headset").filter(|h| !h.is_empty()).cloned().unwrap_or_else(|| "AirPods".into())
+    }
+
+    pub fn set_headset(name: &str) {
+        save_config("headset", name.trim());
+        log_line(&format!("fone escolhido: {}", name.trim()));
+    }
+
+    /// Fones de ouvido Bluetooth pareados com este PC (para o menu "Fone").
+    /// O Windows chama a saída de "Fones de ouvido (Nome do fone)": fica só o nome entre parênteses.
+    pub fn headset_choices() -> Vec<String> {
+        let mut v: Vec<String> = list_bt()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| matches!(e.profile, Profile::Music))
+            .map(|e| match (e.name.rfind('('), e.name.rfind(')')) {
+                (Some(a), Some(b)) if b > a + 1 => e.name[a + 1..b].trim().to_string(),
+                _ => e.name.clone(),
+            })
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// Endereço para colocar no atalho do iPhone.
     pub fn iphone_url() -> String {
         format!("http://{}:{HTTP_PORT}/release?k={}", local_ip(), group_code())

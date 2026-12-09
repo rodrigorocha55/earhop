@@ -76,6 +76,21 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             AgentLog.add("código do grupo alterado para ${Group.pretty(g)}")
         }
 
+    /** Nome (ou parte do nome) do fone controlado. Padrão: "AirPods". */
+    var headset: String
+        get() = prefs.getString("headset", null)?.takeIf { it.isNotBlank() } ?: "AirPods"
+        set(v) { prefs.edit().putString("headset", v.trim()).apply(); AgentLog.add("fone escolhido: ${v.trim()}") }
+
+    /** Fones de ouvido / caixas Bluetooth pareados (para escolher na tela). */
+    fun headsetChoices(): List<String> = adapter().bondedDevices
+        .filter { it.bluetoothClass?.majorDeviceClass == android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO }
+        .mapNotNull { it.name }
+        .distinct()
+        .sorted()
+
+    /** Celular ou tablet (é o tipo que os outros aparelhos mostram). */
+    private val kind = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tab" else "phone"
+
     /** Endereço para o atalho do iPhone. */
     fun iphoneUrl() = "http://${localIp().substringBefore(" ")}:$HTTP_PORT/release?k=$group"
 
@@ -120,7 +135,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         Thread(::httpLoop, "airswitch-http").start()
         Thread({
             while (running) {
-                broadcast("HELLO tab $me")
+                broadcast("HELLO $kind $me")
                 try { Thread.sleep(10_000) } catch (_: InterruptedException) {}
             }
         }, "airswitch-hello").start()
@@ -152,7 +167,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     // ------------------------------------------------------------ Bluetooth
 
     private fun airpods(): BluetoothDevice? =
-        adapter().bondedDevices.firstOrNull { it.name?.contains("AirPods", ignoreCase = true) == true }
+        headset.let { h -> adapter().bondedDevices.firstOrNull { it.name?.contains(h, ignoreCase = true) == true } }
 
     fun isConnected(): Boolean {
         val dev = airpods() ?: return false
@@ -267,7 +282,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 releaseNow("iPhone")
                 "ok"
             }
-            path.startsWith("/status") -> "TAB: fone ${if (isConnected()) "aqui" else "fora"}"
+            path.startsWith("/status") -> "$me: fone ${if (isConnected()) "aqui" else "fora"}"
             else -> "airswitch: use /release ou /status"
         }
         val bytes = body.toByteArray()

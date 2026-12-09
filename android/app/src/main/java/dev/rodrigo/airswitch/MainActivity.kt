@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var devices: LinearLayout
     private lateinit var autoSwitch: Switch
     private lateinit var groupValue: TextView
+    private lateinit var headsetValue: TextView
     private lateinit var setupCard: LinearLayout
     private lateinit var setupList: LinearLayout
     private lateinit var logView: TextView
@@ -157,6 +158,26 @@ class MainActivity : Activity() {
             addView(autoSwitch)
         })
 
+        // fone
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(Ui.SURFACE_2, 16, context)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                addView(Ui.text(context, "Fone", 14f, Ui.ON_SURFACE, bold = true))
+                headsetValue = Ui.text(context, "—", 13f, Ui.ON_VARIANT)
+                addView(headsetValue)
+            })
+            addView(Ui.text(context, "Trocar", 14f, Ui.ACCENT, bold = true).apply {
+                setPadding(dp(12), dp(8), 0, dp(8))
+            })
+            setOnClickListener { chooseHeadset() }
+        })
+
         // código do grupo
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -252,6 +273,26 @@ class MainActivity : Activity() {
         },
     )
 
+    /** Escolher qual fone pareado o EarHop controla. */
+    private fun chooseHeadset() {
+        val agent = Agent.instance ?: return
+        val list = agent.headsetChoices()
+        if (list.isEmpty()) {
+            android.widget.Toast.makeText(this, "Nenhum fone Bluetooth pareado", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val cur = list.indexOfFirst { it.contains(agent.headset, ignoreCase = true) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Qual fone o EarHop controla?")
+            .setSingleChoiceItems(list.toTypedArray(), cur) { d, i ->
+                agent.headset = list[i]
+                d.dismiss()
+                update()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     /** Ver/trocar o código do grupo e copiar o endereço para o atalho do iPhone. */
     private fun editGroup() {
         val agent = Agent.instance ?: return
@@ -313,6 +354,7 @@ class MainActivity : Activity() {
         if (agent != null) {
             if (autoSwitch.isChecked != agent.auto) autoSwitch.isChecked = agent.auto
             groupValue.text = Group.pretty(agent.group)
+            headsetValue.text = agent.headset
             val now = System.currentTimeMillis()
             val list = buildList {
                 add(Triple(agent.me + " (este)", "tab", if (here) "com o fone" else "online"))
