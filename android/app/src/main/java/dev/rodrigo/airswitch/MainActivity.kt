@@ -3,7 +3,9 @@ package dev.rodrigo.airswitch
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.pm.PackageManager
@@ -12,12 +14,14 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
  * Protótipo de viabilidade: o Tab consegue puxar/soltar o AirPods sozinho?
  * Usa os métodos ocultos connect()/disconnect() dos perfis A2DP (música) e
- * HEADSET (viva-voz), chamados por reflexão.
+ * HEADSET (viva-voz), chamados por reflexão — mesma técnica do CAPod
+ * (github.com/d4rken-org/capod): no AOSP, A2dp.connect só exige
+ * BLUETOOTH_CONNECT; Headset.connect exige MODIFY_PHONE_STATE (deve falhar),
+ * mas o Android conecta o viva-voz sozinho depois que o A2DP conecta.
  */
 @SuppressLint("MissingPermission")
 class MainActivity : Activity() {
@@ -27,7 +31,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        HiddenApiBypass.addHiddenApiExemptions("")
 
         logView = TextView(this).apply { textSize = 14f; setPadding(32, 32, 32, 32) }
         val root = LinearLayout(this).apply {
@@ -74,13 +77,14 @@ class MainActivity : Activity() {
     private fun act(connect: Boolean) {
         val dev = airpods() ?: return log("AirPods não está pareado com o Tab.")
         val method = if (connect) "connect" else "disconnect"
-        // Ordem: viva-voz primeiro e música por último ao conectar.
-        val order = if (connect) listOf(BluetoothProfile.HEADSET, BluetoothProfile.A2DP)
+        // A2DP primeiro (é o que funciona sem privilégios); HEADSET é tentativa extra.
+        val order = if (connect) listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
                     else listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
         for (p in order) {
             val proxy = profiles[p] ?: run { log("${name(p)}: perfil ainda não carregou"); continue }
             try {
-                val m = proxy.javaClass.getMethod(method, BluetoothDevice::class.java)
+                val cls = if (p == BluetoothProfile.A2DP) BluetoothA2dp::class.java else BluetoothHeadset::class.java
+                val m = cls.getDeclaredMethod(method, BluetoothDevice::class.java).apply { isAccessible = true }
                 val ok = m.invoke(proxy, dev)
                 log("${name(p)} $method → $ok")
             } catch (e: Throwable) {

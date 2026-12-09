@@ -23,8 +23,3 @@ android {
         jvmTarget = "17"
     }
 }
-
-dependencies {
-    // Libera o acesso às APIs ocultas do Android (BluetoothA2dp.connect etc.)
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
-}
