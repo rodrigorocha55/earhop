@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,11 +36,18 @@ class MainActivity : Activity() {
         logView = TextView(this).apply { textSize = 14f; setPadding(32, 32, 32, 32) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 64, 32, 32)
+            addView(TextView(context).apply { text = "AirSwitch"; textSize = 22f; setPadding(0, 0, 0, 24) })
             addView(Button(context).apply { text = "Conectar AirPods"; setOnClickListener { act(true) } })
             addView(Button(context).apply { text = "Desconectar AirPods"; setOnClickListener { act(false) } })
             addView(Button(context).apply { text = "Status"; setOnClickListener { status() } })
             addView(ScrollView(context).apply { addView(logView) })
+        }
+        // Android 15 desenha o app atrás das barras do sistema (edge-to-edge):
+        // aplica as margens das barras para os botões não ficarem escondidos.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            v.setPadding(32 + bars.left, 32 + bars.top, 32 + bars.right, 32 + bars.bottom)
+            insets
         }
         setContentView(root)
 
