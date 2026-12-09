@@ -18,6 +18,7 @@ use std::result::Result::Ok;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -763,10 +764,6 @@ unsafe fn ui_font(pt: f32, bold: bool) -> HFONT {
         }
         CreateFontIndirectW(&lf)
     }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Janela simples (controles nativos do Windows) para ver e trocar o código do grupo.
