@@ -22,3 +22,11 @@ Se copiarmos código do CAPod ou do LibrePods, este repositório passa a ser GPL
 3. ✅ Android conecta/desconecta (A2DP.connect aceito no Galaxy Tab S9 FE; HFP conecta sozinho)
 4. Agentes em segundo plano + mensagens na rede local (Windows ↔ Android ↔ Atalhos do iPhone)
 5. Gatilhos: mídia começou a tocar; fone colocado no ouvido (BLE, estilo CAPod)
+
+## iPhone (Atalhos) via Tailscale
+
+Atalho "Puxar AirPods": Obter Conteúdo do URL `http://<notebook>:47801/release` → Obter Conteúdo do URL `http://<tab>:47801/release` → Definir Destino de Reprodução › AirPods. Automação: App "É aberto" (apps de mídia), executar sem perguntar.
+
+Problemas já resolvidos:
+- Windows: Tailscale com "Shields Up" bloqueia conexões de entrada → `tailscale set --shields-up=false`.
+- Android: Tailscale desatualizado impedia conexões de entrada no Tab.
