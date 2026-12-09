@@ -20,8 +20,9 @@ Se copiarmos código do CAPod ou do LibrePods, este repositório passa a ser GPL
 1. ✅ Windows conecta/desconecta por comando
 2. ✅ iPhone puxa o fone via Atalhos ("Definir Destino de Reprodução")
 3. ✅ Android conecta/desconecta (A2DP.connect aceito no Galaxy Tab S9 FE; HFP conecta sozinho)
-4. Agentes em segundo plano + mensagens na rede local (Windows ↔ Android ↔ Atalhos do iPhone)
-5. Gatilhos: mídia começou a tocar; fone colocado no ouvido (BLE, estilo CAPod)
+4. ✅ Agentes em segundo plano + mensagens na rede local (Windows ↔ Android ↔ Atalhos do iPhone); Windows inicia com o sistema (`windows/install.ps1`)
+5. ✅ Gatilho "mídia começou a tocar" (Windows e Android); iPhone por automação/Botão de Ação
+6. Gatilho "fone colocado no ouvido" (BLE, estilo CAPod)
 
 ## iPhone (Atalhos) via Tailscale
 
