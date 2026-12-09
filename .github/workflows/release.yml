@@ -1,10 +1,15 @@
 name: Release
 
-# Publica uma versão oficial quando uma tag v* é enviada (ex.: v0.13.0).
+# Publica uma versão oficial quando uma tag v* é enviada (ex.: v0.13.0) ou pelo botão "Run workflow" na aba Actions.
 # As notas vêm de docs/releases/<tag>.md.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Versão a publicar (ex.: v0.13.0)"
+        required: true
 
 permissions:
   contents: write
@@ -74,9 +79,9 @@ jobs:
       - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           notes="docs/releases/$TAG.md"
           [ -f "$notes" ] || echo "EarHop $TAG" > "$notes"
           gh release create "$TAG" out/windows/EarHop-Setup.exe out/android/EarHop.apk \
-            --title "EarHop ${TAG#v} (preview)" --notes-file "$notes" --latest
+            --title "EarHop ${TAG#v} (preview)" --notes-file "$notes" --latest --target "$GITHUB_SHA"
