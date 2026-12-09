@@ -2,6 +2,7 @@
 //! e pelo agente em segundo plano (airswitch-agent.exe).
 
 pub mod ble;
+pub mod group;
 #[cfg(windows)]
 pub mod ui;
 
@@ -54,21 +55,71 @@ pub mod win {
         std::path::Path::new(&base).join("airswitch").join("config.txt")
     }
 
-    pub fn load_config() {
-        if let Ok(t) = std::fs::read_to_string(config_path()) {
-            if t.lines().any(|l| l.trim() == "auto=off") {
-                AUTO.store(false, Ordering::Relaxed);
-            }
-        }
+    /// config.txt: uma linha `chave=valor` por opção (auto, group).
+    fn read_config() -> std::collections::BTreeMap<String, String> {
+        std::fs::read_to_string(config_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
+            .collect()
     }
 
-    pub fn set_auto(on: bool) {
-        AUTO.store(on, Ordering::Relaxed);
+    fn save_config(key: &str, value: &str) {
+        let mut c = read_config();
+        c.insert(key.into(), value.into());
         let p = config_path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, if on { "auto=on\n" } else { "auto=off\n" });
+        let text: String = c.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let _ = std::fs::write(p, text);
+    }
+
+    /// Código do grupo (12 dígitos). Só aparelhos com o mesmo código obedecem uns aos outros.
+    static GROUP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+    pub fn load_config() {
+        let c = read_config();
+        AUTO.store(c.get("auto").map(|v| v != "off").unwrap_or(true), Ordering::Relaxed);
+        let code = match c.get("group").and_then(|g| crate::group::normalize(g)) {
+            Some(g) => g,
+            None => {
+                let g = crate::group::new_code();
+                save_config("group", &g);
+                log_line(&format!("código do grupo criado: {}", crate::group::pretty(&g)));
+                g
+            }
+        };
+        *GROUP.lock().unwrap() = code;
+    }
+
+    /// Os 12 dígitos do código do grupo (carrega da configuração na primeira vez).
+    pub fn group_code() -> String {
+        let g = GROUP.lock().unwrap().clone();
+        if !g.is_empty() {
+            return g;
+        }
+        load_config();
+        GROUP.lock().unwrap().clone()
+    }
+
+    /// Troca o código do grupo. Devolve false se não tiver 12 dígitos.
+    pub fn set_group(code: &str) -> bool {
+        let Some(g) = crate::group::normalize(code) else { return false };
+        save_config("group", &g);
+        log_line(&format!("código do grupo alterado para {}", crate::group::pretty(&g)));
+        *GROUP.lock().unwrap() = g;
+        true
+    }
+
+    /// Endereço para colocar no atalho do iPhone.
+    pub fn iphone_url() -> String {
+        format!("http://{}:{HTTP_PORT}/release?k={}", local_ip(), group_code())
+    }
+
+    pub fn set_auto(on: bool) {
+        AUTO.store(on, Ordering::Relaxed);
+        save_config("auto", if on { "on" } else { "off" });
         log_line(&format!("troca automática {}", if on { "ligada" } else { "desligada" }));
     }
 
@@ -354,7 +405,8 @@ pub mod win {
     fn broadcast(msg: &str) {
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
             let _ = sock.set_broadcast(true);
-            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", UDP_PORT));
+            let signed = crate::group::sign(&group_code(), msg);
+            let _ = sock.send_to(signed.as_bytes(), ("255.255.255.255", UDP_PORT));
         }
     }
 
@@ -407,9 +459,27 @@ pub mod win {
             Err(e) => return log!("UDP {UDP_PORT} indisponível: {e}"),
         };
         let mut buf = [0u8; 512];
+        let mut verifier = crate::group::Verifier::new();
+        let mut warned: HashSet<(std::net::IpAddr, u8)> = HashSet::new();
         loop {
             let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
-            let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+            let msg = match verifier.check(&group_code(), &raw) {
+                Ok(m) => m,
+                Err(e) => {
+                    use crate::group::Reject;
+                    let (kind, text) = match e {
+                        Reject::Format => (0, "aparelho com versão antiga do EarHop (sem código do grupo)".to_string()),
+                        Reject::WrongGroup => (1, "mensagem de outro grupo (código diferente)".to_string()),
+                        Reject::Clock(d) => (2, format!("relógio {d} s diferente; acerte a hora dos aparelhos")),
+                        Reject::Repeated => continue,
+                    };
+                    if warned.insert((from.ip(), kind)) {
+                        log!("ignorei {}: {text}", from.ip());
+                    }
+                    continue;
+                }
+            };
             let mut parts = msg.splitn(2, ' ');
             let (cmd, rest) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim());
             match cmd {
@@ -465,7 +535,12 @@ pub mod win {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
             let path = req.split_whitespace().nth(1).unwrap_or("/");
+            let allowed = crate::group::url_ok(&group_code(), path);
+            if !allowed && path != "/" {
+                log!("pedido HTTP recusado ({}): código do grupo ausente ou errado", s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default());
+            }
             let body = match path {
+                _ if !allowed => "EarHop: codigo do grupo ausente ou errado. Use /release?k=<codigo>".to_string(),
                 p if p.starts_with("/release") => {
                     // o iPhone vai pegar o fone: todos soltam
                     broadcast("CLAIM iphone");
@@ -480,7 +555,8 @@ pub mod win {
                 _ => "airswitch: use /release ou /status".to_string(),
             };
             let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                if allowed { "200 OK" } else { "403 Forbidden" },
                 body.len(),
                 body
             );
@@ -586,7 +662,8 @@ pub mod win {
         let mgr = MediaManager::RequestAsync()?.join()?;
         log!("agente ativo em {me} — fone \"{needle}\" — UDP {UDP_PORT}, HTTP {HTTP_PORT}");
         log!("fone {}", if is_connected(&needle) { "está aqui" } else { "está fora" });
-        log!("endereço para o iPhone: http://{}:{HTTP_PORT}/release", local_ip());
+        log!("código do grupo: {}", crate::group::pretty(&group_code()));
+        log!("endereço para o iPhone: {}", iphone_url());
 
         let mut last: HashMap<String, PlaybackStatus> = snapshot(&mgr);
         let mut cooldown_until = Instant::now();

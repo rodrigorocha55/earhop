@@ -33,6 +33,7 @@ const ID_RELEASE: usize = 2;
 const ID_AUTO: usize = 3;
 const ID_LOG: usize = 4;
 const ID_QUIT: usize = 5;
+const ID_GROUP: usize = 6;
 const TIMER_HIDE: usize = 1;
 const TIMER_TICK: usize = 2;
 const PANEL_W: f32 = 380.0;
@@ -552,6 +553,7 @@ unsafe fn menu(hwnd: HWND) {
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let auto = if win::AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING | auto, ID_AUTO, w!("Troca automática"));
+        let _ = AppendMenuW(m, MF_STRING, ID_GROUP, w!("Código do grupo…"));
         let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Abrir registro (log)"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Sair do EarHop"));
@@ -564,6 +566,7 @@ unsafe fn menu(hwnd: HWND) {
             ID_CLAIM => win::manual_claim(),
             ID_RELEASE => win::manual_release(),
             ID_AUTO => win::set_auto(!win::AUTO.load(Ordering::Relaxed)),
+            ID_GROUP => open_group_window(),
             ID_LOG => {
                 let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
                 let _ = std::process::Command::new("notepad").arg(format!("{base}\\airswitch\\agent.log")).spawn();
@@ -728,9 +731,212 @@ pub fn run() -> windows::core::Result<()> {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            // Tab e Enter na janela do código do grupo
+            let g = GROUP_WIN.load(Ordering::Relaxed);
+            if g != 0 && IsDialogMessageW(HWND(g as _), &msg).as_bool() {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         Ok(())
+    }
+}
+
+// ------------------------------------------------------------ código do grupo
+
+static GROUP_WIN: AtomicIsize = AtomicIsize::new(0);
+const IDC_CODE: usize = 101;
+const IDC_URL: usize = 102;
+const IDC_COPY: usize = 103;
+const IDC_SAVE: usize = 104;
+const IDC_CANCEL: usize = 105;
+const EM_SETSEL: u32 = 0x00B1;
+const EM_SETLIMITTEXT: u32 = 0x00C5;
+
+unsafe fn ui_font(pt: f32, bold: bool) -> HFONT {
+    unsafe {
+        let mut lf = LOGFONTW { lfHeight: -((pt * 96.0 / 72.0 * scale()).round() as i32), lfWeight: if bold { 600 } else { 400 }, ..Default::default() };
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        for (i, c) in "Segoe UI".encode_utf16().enumerate() {
+            lf.lfFaceName[i] = c;
+        }
+        CreateFontIndirectW(&lf)
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Janela simples (controles nativos do Windows) para ver e trocar o código do grupo.
+unsafe fn open_group_window() {
+    unsafe {
+        let old = GROUP_WIN.load(Ordering::Relaxed);
+        if old != 0 {
+            let _ = SetForegroundWindow(HWND(old as _));
+            return;
+        }
+        let hinst: HINSTANCE = GetModuleHandleW(PCWSTR::null()).map(Into::into).unwrap_or_default();
+        let class = w!("EarHopGroup");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(group_proc),
+            hInstance: hinst,
+            lpszClassName: class,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            hIcon: LoadImageW(Some(hinst), PCWSTR(1 as _), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE).map(|h| HICON(h.0)).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc); // falha sem problema se já registrada
+
+        let k = scale();
+        let px = |v: f32| (v * k).round() as i32;
+        let (w, h) = (px(460.0), px(300.0));
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            class,
+            w!("EarHop — código do grupo"),
+            WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            None,
+            None,
+            Some(hinst),
+            None,
+        ) else {
+            return;
+        };
+        GROUP_WIN.store(hwnd.0 as isize, Ordering::Relaxed);
+
+        let mut rc = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rc);
+        let cw = rc.right;
+        let m = px(20.0);
+        let f_text = ui_font(10.0, false);
+        let f_code = ui_font(20.0, true);
+        let child = |cls: PCWSTR, text: &str, style: u32, x: i32, y: i32, cw_: i32, ch: i32, id: usize, font: HFONT, ex: WINDOW_EX_STYLE| {
+            let t = wide(text);
+            if let Ok(c) = CreateWindowExW(
+                ex,
+                cls,
+                PCWSTR(t.as_ptr()),
+                WINDOW_STYLE(style) | WS_CHILD | WS_VISIBLE,
+                x,
+                y,
+                cw_,
+                ch,
+                Some(hwnd),
+                Some(HMENU(id as _)),
+                Some(hinst),
+                None,
+            ) {
+                SendMessageW(c, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            }
+        };
+        child(
+            w!("STATIC"),
+            "Use o mesmo código em todos os seus aparelhos. Aparelhos com outro código são ignorados.",
+            0,
+            m,
+            m,
+            cw - 2 * m,
+            px(40.0),
+            0,
+            f_text,
+            WINDOW_EX_STYLE(0),
+        );
+        child(
+            w!("EDIT"),
+            &crate::group::pretty(&win::group_code()),
+            (ES_CENTER | ES_AUTOHSCROLL) as u32 | WS_TABSTOP.0,
+            m,
+            px(66.0),
+            cw - 2 * m,
+            px(44.0),
+            IDC_CODE,
+            f_code,
+            WS_EX_CLIENTEDGE,
+        );
+        child(w!("STATIC"), "Endereço para o atalho do iPhone:", 0, m, px(124.0), cw - 2 * m, px(20.0), 0, f_text, WINDOW_EX_STYLE(0));
+        child(
+            w!("EDIT"),
+            &win::iphone_url(),
+            (ES_READONLY | ES_AUTOHSCROLL) as u32 | WS_TABSTOP.0,
+            m,
+            px(146.0),
+            cw - 2 * m - px(96.0),
+            px(26.0),
+            IDC_URL,
+            f_text,
+            WS_EX_CLIENTEDGE,
+        );
+        child(w!("BUTTON"), "Copiar", WS_TABSTOP.0, cw - m - px(88.0), px(145.0), px(88.0), px(28.0), IDC_COPY, f_text, WINDOW_EX_STYLE(0));
+        let by = rc.bottom - m - px(30.0);
+        child(w!("BUTTON"), "Cancelar", WS_TABSTOP.0, cw - m - px(100.0), by, px(100.0), px(30.0), IDC_CANCEL, f_text, WINDOW_EX_STYLE(0));
+        child(
+            w!("BUTTON"),
+            "Salvar",
+            BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0,
+            cw - m - px(208.0),
+            by,
+            px(100.0),
+            px(30.0),
+            IDC_SAVE,
+            f_text,
+            WINDOW_EX_STYLE(0),
+        );
+        if let Ok(e) = GetDlgItem(Some(hwnd), IDC_CODE as i32) {
+            SendMessageW(e, EM_SETLIMITTEXT, Some(WPARAM(20)), None);
+            let _ = SetFocus(Some(e));
+            SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+unsafe extern "system" fn group_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_CTLCOLORSTATIC => LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize),
+            WM_COMMAND => {
+                match wp.0 & 0xFFFF {
+                    IDC_COPY => {
+                        if let Ok(e) = GetDlgItem(Some(hwnd), IDC_URL as i32) {
+                            SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                            SendMessageW(e, WM_COPY, None, None);
+                        }
+                    }
+                    IDC_SAVE | 1 /* IDOK: Enter */ => {
+                        let mut buf = [0u16; 64];
+                        let n = GetDlgItem(Some(hwnd), IDC_CODE as i32).map(|e| GetWindowTextW(e, &mut buf)).unwrap_or(0);
+                        let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                        if win::set_group(&text) {
+                            let _ = DestroyWindow(hwnd);
+                        } else {
+                            MessageBoxW(Some(hwnd), w!("O código precisa ter 12 números."), w!("EarHop"), MB_ICONWARNING | MB_OK);
+                        }
+                    }
+                    IDC_CANCEL | 2 /* IDCANCEL: Esc */ => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                GROUP_WIN.store(0, Ordering::Relaxed);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
     }
 }
