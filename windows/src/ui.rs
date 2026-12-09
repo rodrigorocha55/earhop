@@ -1,11 +1,16 @@
-//! Interface do agente no Windows: ícone na bandeja + balão flutuante com a bateria.
-//! Win32 puro + GDI+ (sem dependências extras).
+//! Interface do agente no Windows (visual do canvas "EarHop — identidade visual"):
+//!  * painel escuro no estilo Windows 11, aberto pelo ícone da bandeja;
+//!  * notificação compacta clara, sozinha por 4 s quando o fone chega ou o estojo abre;
+//!  * menu da bandeja com troca automática liga/desliga.
+//! Win32 puro + GDI+ (sem dependências extras). Cantos arredondados nativos via DWM.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -14,90 +19,130 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::ble::{self, PodsStatus};
+use crate::win;
 
-const WM_SHOW_BALLOON: u32 = WM_APP + 1;
+const WM_SHOW_TOAST: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
-const WM_REFRESH_TIP: u32 = WM_APP + 3;
-const ID_SHOW: usize = 1;
-const ID_LOG: usize = 2;
-const ID_QUIT: usize = 3;
+const WM_REFRESH: u32 = WM_APP + 3;
+const ID_CLAIM: usize = 1;
+const ID_RELEASE: usize = 2;
+const ID_AUTO: usize = 3;
+const ID_LOG: usize = 4;
+const ID_QUIT: usize = 5;
 const TIMER_HIDE: usize = 1;
+const TIMER_TICK: usize = 2;
+const PANEL_W: f32 = 380.0;
+const TOAST_W: f32 = 360.0;
+const TOAST_H: f32 = 68.0;
 
-static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+// cores (ARGB)
+const C_PANEL: u32 = 0xFF202020;
+const C_CARD: u32 = 0xFF2B2B2B;
+const C_TILE: u32 = 0xFF323232;
+const C_TEXT: u32 = 0xFFFFFFFF;
+const C_MUTED: u32 = 0xFFA0A0A0;
+const C_ACCENT: u32 = 0xFF67E8F9; // destaque claro sobre fundo escuro (marca: #0E7490)
+const C_OK: u32 = 0xFF6CCB5F;
+const C_TOAST: u32 = 0xFFF9F9F9;
+
+static PANEL: AtomicIsize = AtomicIsize::new(0);
+static TOAST: AtomicIsize = AtomicIsize::new(0);
 static TITLE: Mutex<String> = Mutex::new(String::new());
-static SCALE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000); // 1.0
+static HITS: Mutex<Vec<(f32, f32, f32, f32, u8)>> = Mutex::new(Vec::new()); // x, y, w, h, ação
+static SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000); // 1.0
 
 fn scale() -> f32 {
     f32::from_bits(SCALE_BITS.load(Ordering::Relaxed))
 }
 
-fn hwnd() -> Option<HWND> {
-    let v = HWND_RAW.load(Ordering::Relaxed);
+fn hwnd_of(a: &AtomicIsize) -> Option<HWND> {
+    let v = a.load(Ordering::Relaxed);
     (v != 0).then(|| HWND(v as *mut _))
 }
 
-/// Pede para mostrar o balão (pode ser chamado de qualquer thread).
-pub fn show_balloon(title: &str) {
-    *TITLE.lock().unwrap() = title.to_string();
-    if let Some(h) = hwnd() {
+fn post(msg: u32) {
+    if let Some(h) = hwnd_of(&PANEL) {
         unsafe {
-            let _ = PostMessageW(Some(h), WM_SHOW_BALLOON, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0));
         }
     }
 }
 
-/// Atualiza o texto do ícone da bandeja (qualquer thread).
+/// Mostra a notificação compacta (qualquer thread).
+pub fn show_balloon(title: &str) {
+    *TITLE.lock().unwrap() = title.to_string();
+    post(WM_SHOW_TOAST);
+}
+
+/// Atualiza bandeja e painel (qualquer thread).
 pub fn refresh_tip() {
-    if let Some(h) = hwnd() {
-        unsafe {
-            let _ = PostMessageW(Some(h), WM_REFRESH_TIP, WPARAM(0), LPARAM(0));
-        }
-    }
+    post(WM_REFRESH);
 }
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn pct_txt(p: Option<u8>, charging: bool) -> String {
-    let base = p.map(|v| format!("{v}%")).unwrap_or_else(|| "--".into());
-    if charging { format!("{base} ⚡") } else { base }
+fn pct_txt(p: Option<u8>) -> String {
+    p.map(|v| format!("{v}%")).unwrap_or_else(|| "--".into())
 }
 
-fn tip_text() -> String {
-    let here = if crate::win::FONE_AQUI.load(Ordering::Relaxed) { "fone aqui" } else { "fone em outro aparelho" };
-    match ble::fresh() {
-        Some(s) => format!(
-            "AirSwitch — {here}\nE {}  D {}  Estojo {}",
-            pct_txt(s.left, s.charging_left),
-            pct_txt(s.right, s.charging_right),
-            pct_txt(s.case, s.charging_case)
-        ),
-        None => format!("AirSwitch — {here}"),
+fn here() -> bool {
+    win::FONE_AQUI.load(Ordering::Relaxed)
+}
+
+fn ago(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("há {s} s")
+    } else if s < 3600 {
+        format!("há {} min", s / 60)
+    } else {
+        format!("há {} h", s / 3600)
     }
 }
 
-// ------------------------------------------------------------------ desenho
+fn last_event() -> Option<String> {
+    let st = win::STATUS.lock().ok()?;
+    st.last_event.as_ref().map(|(t, at)| format!("{t} · {}", ago(at.elapsed())))
+}
+
+fn tip_text() -> String {
+    let where_ = if here() { "fone neste PC" } else { "fone em outro aparelho" };
+    match ble::fresh() {
+        Some(s) => format!("EarHop — {where_}\nE {}  D {}  Estojo {}", pct_txt(s.left), pct_txt(s.right), pct_txt(s.case)),
+        None => format!("EarHop — {where_}"),
+    }
+}
+
+// ------------------------------------------------------------------ desenho (GDI+)
 
 struct G(*mut GpGraphics);
 
 impl G {
     unsafe fn brush(c: u32) -> *mut GpBrush {
-        let mut b = std::ptr::null_mut();
+        let mut b: *mut GpSolidFill = std::ptr::null_mut();
         unsafe { GdipCreateSolidFill(c, &mut b) };
         b as *mut GpBrush
     }
 
-    unsafe fn round_rect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
+    unsafe fn rr_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> *mut GpPath {
         unsafe {
             let mut p = std::ptr::null_mut();
             GdipCreatePath(FillModeAlternate, &mut p);
-            let d = r * 2.0;
+            let d = (r * 2.0).max(0.1);
             GdipAddPathArc(p, x, y, d, d, 180.0, 90.0);
             GdipAddPathArc(p, x + w - d, y, d, d, 270.0, 90.0);
             GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0.0, 90.0);
             GdipAddPathArc(p, x, y + h - d, d, d, 90.0, 90.0);
             GdipClosePathFigure(p);
+            p
+        }
+    }
+
+    unsafe fn fill_rr(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
+        unsafe {
+            let p = Self::rr_path(x, y, w, h, r);
             let b = Self::brush(color);
             GdipFillPath(self.0, b, p);
             GdipDeleteBrush(b);
@@ -105,35 +150,60 @@ impl G {
         }
     }
 
-    unsafe fn ellipse(&self, x: f32, y: f32, w: f32, h: f32, color: u32) {
-        unsafe {
-            let b = Self::brush(color);
-            GdipFillEllipse(self.0, b, x, y, w, h);
-            GdipDeleteBrush(b);
-        }
-    }
-
-    unsafe fn arc(&self, cx: f32, cy: f32, r: f32, width: f32, start: f32, sweep: f32, color: u32) {
+    unsafe fn pen(color: u32, width: f32) -> *mut GpPen {
         unsafe {
             let mut pen = std::ptr::null_mut();
             GdipCreatePen1(color, width, UnitPixel, &mut pen);
             GdipSetPenStartCap(pen, LineCapRound);
             GdipSetPenEndCap(pen, LineCapRound);
-            GdipDrawArc(self.0, pen, cx - r, cy - r, r * 2.0, r * 2.0, start, sweep);
+            pen
+        }
+    }
+
+    unsafe fn stroke_rr(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32, width: f32) {
+        unsafe {
+            let p = Self::rr_path(x, y, w, h, r);
+            let pen = Self::pen(color, width);
+            GdipDrawPath(self.0, pen, p);
+            GdipDeletePen(pen);
+            GdipDeletePath(p);
+        }
+    }
+
+    unsafe fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: u32, width: f32) {
+        unsafe {
+            let pen = Self::pen(color, width);
+            GdipDrawLine(self.0, pen, x1, y1, x2, y2);
             GdipDeletePen(pen);
         }
     }
 
-    unsafe fn text(&self, s: &str, x: f32, y: f32, w: f32, size: f32, bold: bool, color: u32) {
+    unsafe fn dot(&self, cx: f32, cy: f32, r: f32, color: u32) {
+        unsafe {
+            let b = Self::brush(color);
+            GdipFillEllipse(self.0, b, cx - r, cy - r, r * 2.0, r * 2.0);
+            GdipDeleteBrush(b);
+        }
+    }
+
+    /// Texto numa caixa; align: 0 esquerda, 1 centro, 2 direita.
+    unsafe fn text(&self, s: &str, x: f32, y: f32, w: f32, size: f32, bold: bool, color: u32, align: u8) {
         unsafe {
             let mut fam = std::ptr::null_mut();
-            GdipCreateFontFamilyFromName(w!("Segoe UI"), std::ptr::null_mut(), &mut fam);
+            if GdipCreateFontFamilyFromName(w!("Segoe UI Variable Text"), std::ptr::null_mut(), &mut fam) != Status(0) {
+                GdipCreateFontFamilyFromName(w!("Segoe UI"), std::ptr::null_mut(), &mut fam);
+            }
             let mut font = std::ptr::null_mut();
             let style = if bold { FontStyleBold.0 } else { FontStyleRegular.0 };
             GdipCreateFont(fam, size, style, UnitPixel, &mut font);
             let mut fmt = std::ptr::null_mut();
-            GdipCreateStringFormat(0, 0, &mut fmt);
-            GdipSetStringFormatAlign(fmt, StringAlignmentCenter);
+            GdipCreateStringFormat(0x1000, 0, &mut fmt); // sem quebra de linha
+            let a = match align {
+                1 => StringAlignmentCenter,
+                2 => StringAlignmentFar,
+                _ => StringAlignmentNear,
+            };
+            GdipSetStringFormatAlign(fmt, a);
             let b = Self::brush(color);
             let ws: Vec<u16> = s.encode_utf16().collect();
             let rect = RectF { X: x, Y: y, Width: w, Height: size * 1.6 };
@@ -145,98 +215,273 @@ impl G {
         }
     }
 
-    /// Fone genérico (mesmo desenho do ícone): corpo, haste, ponteira.
-    unsafe fn bud(&self, cx: f32, cy: f32, k: f32, mirror: bool) {
+    /// Raio (carregando).
+    unsafe fn zap(&self, x: f32, y: f32, s: f32, color: u32) {
         unsafe {
-            GdipTranslateWorldTransform(self.0, cx, cy, MatrixOrderPrepend);
-            if mirror {
-                GdipScaleWorldTransform(self.0, -1.0, 1.0, MatrixOrderPrepend);
-            }
-            GdipRotateWorldTransform(self.0, 14.0, MatrixOrderPrepend);
-            self.round_rect(-16.0 * k, -6.0 * k, 32.0 * k, 96.0 * k, 16.0 * k, 0xFFF4F7FB);
-            self.ellipse(-44.0 * k, -74.0 * k, 88.0 * k, 88.0 * k, 0xFFFFFFFF);
-            self.ellipse(20.0 * k, -62.0 * k, 40.0 * k, 48.0 * k, 0xFFB9C8DA);
-            GdipResetWorldTransform(self.0);
+            let pts = [
+                PointF { X: x + 7.0 * s, Y: y },
+                PointF { X: x, Y: y + 9.0 * s },
+                PointF { X: x + 5.0 * s, Y: y + 9.0 * s },
+                PointF { X: x + 3.0 * s, Y: y + 16.0 * s },
+                PointF { X: x + 10.0 * s, Y: y + 6.0 * s },
+                PointF { X: x + 5.0 * s, Y: y + 6.0 * s },
+            ];
+            let b = Self::brush(color);
+            GdipFillPolygon(self.0, b, pts.as_ptr(), pts.len() as i32, FillModeAlternate);
+            GdipDeleteBrush(b);
         }
     }
 
-    unsafe fn case_icon(&self, cx: f32, cy: f32, s: f32) {
+    /// Ícones de aparelho no estilo de traço (como no canvas).
+    unsafe fn device_icon(&self, kind: &str, x: f32, y: f32, s: f32) {
         unsafe {
-            self.round_rect(cx - 26.0 * s, cy - 20.0 * s, 52.0 * s, 40.0 * s, 13.0 * s, 0xFFF4F7FB);
-            self.round_rect(cx - 22.0 * s, cy - 8.0 * s, 44.0 * s, 1.5 * s, 0.7 * s, 0xFF9FB3C8);
-            self.ellipse(cx - 2.5 * s, cy + 3.0 * s, 5.0 * s, 5.0 * s, 0xFF34D399);
+            let c = 0xFFE0E0E0;
+            let wdt = 1.6 * s;
+            match kind {
+                "pc" => {
+                    self.stroke_rr(x + 9.0 * s, y + 10.0 * s, 14.0 * s, 10.0 * s, 1.5 * s, c, wdt);
+                    self.line(x + 6.0 * s, y + 23.0 * s, x + 26.0 * s, y + 23.0 * s, c, wdt);
+                }
+                "tab" => {
+                    self.stroke_rr(x + 10.0 * s, y + 7.0 * s, 12.0 * s, 18.0 * s, 2.0 * s, c, wdt);
+                    self.dot(x + 16.0 * s, y + 21.5 * s, 0.9 * s, c);
+                }
+                _ => {
+                    self.stroke_rr(x + 11.5 * s, y + 7.0 * s, 9.0 * s, 18.0 * s, 2.0 * s, c, wdt);
+                    self.dot(x + 16.0 * s, y + 21.5 * s, 0.9 * s, c);
+                }
+            }
+        }
+    }
+
+    unsafe fn app_icon(&self, x: f32, y: f32, size: f32) {
+        unsafe {
+            let icon = load_icon(256);
+            let mut bmp: *mut GpBitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromHICON(icon, &mut bmp) == Status(0) {
+                GdipDrawImageRectI(self.0, bmp as *mut GpImage, x as i32, y as i32, size as i32, size as i32);
+                GdipDisposeImage(bmp as *mut GpImage);
+            }
         }
     }
 }
 
 fn ring_color(p: Option<u8>) -> u32 {
     match p {
-        None => 0xFF64748B,
         Some(v) if v <= 20 => 0xFFF87171,
         Some(v) if v <= 40 => 0xFFFBBF24,
-        _ => 0xFF34D399,
+        Some(_) => C_OK,
+        None => 0xFF5A5A5A,
     }
 }
 
-unsafe fn paint(hwnd: HWND) {
+struct Row {
+    kind: String,
+    name: String,
+    state: String,
+    here: bool,
+}
+
+fn rows() -> Vec<Row> {
+    let me = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "este PC".into());
+    let mut v = vec![Row {
+        kind: "pc".into(),
+        name: format!("Este PC ({me})"),
+        state: if here() { "com o fone".into() } else { "online".into() },
+        here: here(),
+    }];
+    if let Ok(st) = win::STATUS.lock() {
+        for (name, p) in st.peers.iter() {
+            let online = p.seen.elapsed() < Duration::from_secs(35);
+            let state = match (p.kind.as_str(), online) {
+                ("phone", _) => "via Atalhos".to_string(),
+                (_, true) => "online".to_string(),
+                (_, false) => format!("visto {}", ago(p.seen.elapsed())),
+            };
+            v.push(Row { kind: p.kind.clone(), name: win::display_name(name, &p.kind), state, here: false });
+        }
+    }
+    v
+}
+
+fn panel_height() -> f32 {
+    16.0 + 36.0 + 146.0 + 14.0 + 24.0 + rows().len() as f32 * 44.0 + 12.0 + 32.0 + 16.0
+}
+
+/// Desenha numa memória e copia de uma vez (sem piscar).
+unsafe fn with_buffer(hwnd: HWND, w: i32, h: i32, draw: impl FnOnce(&G)) {
     unsafe {
-        let s = scale();
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
+        let mem = CreateCompatibleDC(Some(hdc));
+        let bmp = CreateCompatibleBitmap(hdc, w, h);
+        let old = SelectObject(mem, bmp.into());
         let mut gp = std::ptr::null_mut();
-        GdipCreateFromHDC(hdc, &mut gp);
-        let g = G(gp);
+        GdipCreateFromHDC(mem, &mut gp);
         GdipSetSmoothingMode(gp, SmoothingModeAntiAlias);
-        GdipSetTextRenderingHint(gp, TextRenderingHintAntiAlias);
-
-        let (w, h) = (360.0 * s, 200.0 * s);
-        g.round_rect(0.0, 0.0, w, h, 24.0 * s, 0xFF15203A);
-        let title = TITLE.lock().unwrap().clone();
-        g.text(&title, 0.0, 12.0 * s, w, 17.0 * s, true, 0xFFFFFFFF);
-
-        let st: PodsStatus = ble::fresh().unwrap_or_default();
-        let items = [
-            ("Esquerdo", st.left, st.charging_left),
-            ("Direito", st.right, st.charging_right),
-            ("Estojo", st.case, st.charging_case),
-        ];
-        let col = w / 3.0;
-        let cy = 92.0 * s;
-        let r = 36.0 * s;
-        for (i, (name, pct, charging)) in items.iter().enumerate() {
-            let cx = col * i as f32 + col / 2.0;
-            g.arc(cx, cy, r, 5.0 * s, 0.0, 360.0, 0x33FFFFFF);
-            if let Some(p) = pct {
-                g.arc(cx, cy, r, 5.0 * s, -90.0, 360.0 * *p as f32 / 100.0, ring_color(*pct));
-            }
-            match i {
-                0 => g.bud(cx, cy - 3.0 * s, 0.32 * s, false),
-                1 => g.bud(cx, cy - 3.0 * s, 0.32 * s, true),
-                _ => g.case_icon(cx, cy, 0.8 * s),
-            }
-            g.text(&pct_txt(*pct, *charging), cx - col / 2.0, cy + r + 8.0 * s, col, 15.0 * s, true, 0xFFFFFFFF);
-            g.text(name, cx - col / 2.0, cy + r + 30.0 * s, col, 12.0 * s, false, 0xFF94A3B8);
-        }
+        GdipSetTextRenderingHint(gp, TextRenderingHintClearTypeGridFit);
+        draw(&G(gp));
         GdipDeleteGraphics(gp);
+        let _ = BitBlt(hdc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
         let _ = EndPaint(hwnd, &ps);
     }
 }
 
-// ------------------------------------------------------------------ janela
-
-unsafe fn show_now(hwnd: HWND) {
+unsafe fn paint_panel(hwnd: HWND) {
+    let s = scale();
+    let (w, h) = (PANEL_W * s, panel_height() * s);
     unsafe {
-        let s = scale();
-        let (w, h) = ((360.0 * s) as i32, (200.0 * s) as i32);
-        let mut area = RECT::default();
+        with_buffer(hwnd, w as i32, h as i32, |g| {
+            let mut hits = Vec::new();
+            g.fill_rr(0.0, 0.0, w, h, 0.0, C_PANEL);
+
+            // cabeçalho
+            g.app_icon(16.0 * s, 14.0 * s, 20.0 * s);
+            g.text("EarHop", 42.0 * s, 15.0 * s, 120.0 * s, 13.0 * s, true, C_TEXT, 0);
+            g.text("AirPods", (PANEL_W - 176.0) * s, 16.0 * s, 160.0 * s, 12.0 * s, false, C_MUTED, 2);
+
+            // cartão de estado
+            let (cx, cy, cw) = (16.0 * s, 52.0 * s, (PANEL_W - 32.0) * s);
+            g.fill_rr(cx, cy, cw, 146.0 * s, 6.0 * s, C_CARD);
+            let here = here();
+            g.dot(cx + 18.0 * s, cy + 22.0 * s, 4.0 * s, if here { C_OK } else { 0xFF7A7A7A });
+            g.text(if here { "Conectado a este PC" } else { "Em outro aparelho" }, cx + 30.0 * s, cy + 12.0 * s, 200.0 * s, 14.0 * s, true, C_TEXT, 0);
+            if let Some(ev) = last_event() {
+                g.text(&ev, cx + 150.0 * s, cy + 14.0 * s, cw - 164.0 * s, 11.0 * s, false, C_MUTED, 2);
+            }
+            let st: PodsStatus = ble::fresh().unwrap_or_default();
+            let tiles = [
+                ("Esquerdo", st.left, st.charging_left),
+                ("Direito", st.right, st.charging_right),
+                ("Estojo", st.case, st.charging_case),
+            ];
+            let gap = 8.0 * s;
+            let tw = (cw - 28.0 * s - 2.0 * gap) / 3.0;
+            for (i, (name, pct, charging)) in tiles.iter().enumerate() {
+                let tx = cx + 14.0 * s + i as f32 * (tw + gap);
+                let ty = cy + 46.0 * s;
+                g.fill_rr(tx, ty, tw, 86.0 * s, 6.0 * s, C_TILE);
+                g.text(name, tx + 10.0 * s, ty + 8.0 * s, tw - 20.0 * s, 12.0 * s, false, C_MUTED, 0);
+                let label = pct_txt(*pct);
+                g.text(&label, tx + 10.0 * s, ty + 28.0 * s, tw - 20.0 * s, 20.0 * s, true, C_TEXT, 0);
+                if *charging {
+                    let tx2 = tx + 10.0 * s + label.chars().count() as f32 * 11.5 * s + 4.0 * s;
+                    g.zap(tx2, ty + 34.0 * s, s, C_ACCENT);
+                }
+                g.fill_rr(tx + 10.0 * s, ty + 68.0 * s, tw - 20.0 * s, 4.0 * s, 2.0 * s, 0xFF4A4A4A);
+                if let Some(p) = pct {
+                    let fw = (tw - 20.0 * s) * *p as f32 / 100.0;
+                    let col = if *charging { C_ACCENT } else { ring_color(*pct) };
+                    g.fill_rr(tx + 10.0 * s, ty + 68.0 * s, fw.max(4.0 * s), 4.0 * s, 2.0 * s, col);
+                }
+            }
+
+            // aparelhos
+            let mut y = cy + 146.0 * s + 14.0 * s;
+            g.text("Aparelhos", 16.0 * s, y, 200.0 * s, 12.0 * s, false, C_MUTED, 0);
+            y += 24.0 * s;
+            for r in rows() {
+                g.fill_rr(24.0 * s, y + 6.0 * s, 32.0 * s, 32.0 * s, 6.0 * s, C_TILE);
+                g.device_icon(&r.kind, 24.0 * s, y + 6.0 * s, s);
+                g.text(&r.name, 68.0 * s, y + 4.0 * s, 220.0 * s, 13.0 * s, false, C_TEXT, 0);
+                g.text(&r.state, 68.0 * s, y + 23.0 * s, 220.0 * s, 11.0 * s, false, C_MUTED, 0);
+                if r.here {
+                    g.dot((PANEL_W - 56.0) * s, y + 22.0 * s, 3.5 * s, C_ACCENT);
+                    g.text("aqui", (PANEL_W - 50.0) * s, y + 14.0 * s, 40.0 * s, 11.0 * s, false, C_ACCENT, 0);
+                }
+                y += 44.0 * s;
+            }
+
+            // botões
+            y += 12.0 * s;
+            let bw = (PANEL_W - 32.0 - 48.0) * s;
+            g.fill_rr(16.0 * s, y, bw, 32.0 * s, 4.0 * s, C_ACCENT);
+            g.text(if here { "Soltar o fone" } else { "Trazer o fone para cá" }, 16.0 * s, y + 7.0 * s, bw, 13.0 * s, true, 0xFF10121A, 1);
+            hits.push((16.0 * s, y, bw, 32.0 * s, if here { 2 } else { 1 }));
+            let gx = 16.0 * s + bw + 8.0 * s;
+            g.fill_rr(gx, y, 40.0 * s, 32.0 * s, 4.0 * s, 0xFF3A3A3A);
+            g.stroke_rr(gx + 13.0 * s, y + 9.0 * s, 14.0 * s, 14.0 * s, 7.0 * s, C_TEXT, 1.6 * s);
+            g.dot(gx + 20.0 * s, y + 16.0 * s, 2.5 * s, C_TEXT);
+            hits.push((gx, y, 40.0 * s, 32.0 * s, 3));
+            *HITS.lock().unwrap() = hits;
+        });
+    }
+}
+
+unsafe fn paint_toast(hwnd: HWND) {
+    let s = scale();
+    let (w, h) = (TOAST_W * s, TOAST_H * s);
+    let title = TITLE.lock().unwrap().clone();
+    let sub = match (last_event(), ble::fresh()) {
+        (Some(ev), Some(b)) => format!("{ev} · E {} D {}", pct_txt(b.left), pct_txt(b.right)),
+        (Some(ev), None) => ev,
+        (None, Some(b)) => format!("E {}  D {}  Estojo {}", pct_txt(b.left), pct_txt(b.right), pct_txt(b.case)),
+        (None, None) => "AirPods".into(),
+    };
+    unsafe {
+        with_buffer(hwnd, w as i32, h as i32, |g| {
+            g.fill_rr(0.0, 0.0, w, h, 0.0, C_TOAST);
+            g.app_icon(16.0 * s, 18.0 * s, 32.0 * s);
+            g.text(&title, 60.0 * s, 14.0 * s, w - 76.0 * s, 14.0 * s, true, 0xFF1A1A1A, 0);
+            g.text(&sub, 60.0 * s, 36.0 * s, w - 76.0 * s, 12.0 * s, false, 0xFF5C5C5C, 0);
+        });
+    }
+}
+
+// ------------------------------------------------------------------ janelas
+
+fn work_area() -> RECT {
+    let mut area = RECT::default();
+    unsafe {
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-        let x = area.right - w - (16.0 * s) as i32;
-        let y = area.bottom - h - (16.0 * s) as i32;
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, (48.0 * s) as i32, (48.0 * s) as i32);
-        SetWindowRgn(hwnd, Some(rgn), true);
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        let _ = InvalidateRect(Some(hwnd), None, true);
-        SetTimer(Some(hwnd), TIMER_HIDE, 4500, None);
+    }
+    area
+}
+
+unsafe fn round_corners(hwnd: HWND) {
+    unsafe {
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4);
+    }
+}
+
+unsafe fn show_panel() {
+    let Some(p) = hwnd_of(&PANEL) else { return };
+    let s = scale();
+    let (w, h) = ((PANEL_W * s) as i32, (panel_height() * s) as i32);
+    let a = work_area();
+    unsafe {
+        if let Some(t) = hwnd_of(&TOAST) {
+            let _ = ShowWindow(t, SW_HIDE);
+        }
+        let _ = SetWindowPos(p, Some(HWND_TOPMOST), a.right - w - (12.0 * s) as i32, a.bottom - h - (12.0 * s) as i32, w, h, SWP_SHOWWINDOW);
+        let _ = SetForegroundWindow(p);
+        let _ = InvalidateRect(Some(p), None, false);
+        SetTimer(Some(p), TIMER_TICK, 1000, None);
+    }
+}
+
+unsafe fn hide_panel() {
+    if let Some(p) = hwnd_of(&PANEL) {
+        unsafe {
+            let _ = KillTimer(Some(p), TIMER_TICK);
+            let _ = ShowWindow(p, SW_HIDE);
+        }
+    }
+}
+
+unsafe fn show_toast() {
+    let Some(t) = hwnd_of(&TOAST) else { return };
+    let s = scale();
+    let (w, h) = ((TOAST_W * s) as i32, (TOAST_H * s) as i32);
+    let a = work_area();
+    unsafe {
+        let _ = SetWindowPos(t, Some(HWND_TOPMOST), a.right - w - (12.0 * s) as i32, a.bottom - h - (12.0 * s) as i32, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let _ = InvalidateRect(Some(t), None, false);
+        SetTimer(Some(t), TIMER_HIDE, 4500, None);
     }
 }
 
@@ -248,7 +493,7 @@ unsafe fn tray(hwnd: HWND, msg: NOTIFY_ICON_MESSAGE) {
             uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: load_icon(),
+            hIcon: load_icon(32),
             ..Default::default()
         };
         let tip = wide(&tip_text());
@@ -258,13 +503,27 @@ unsafe fn tray(hwnd: HWND, msg: NOTIFY_ICON_MESSAGE) {
     }
 }
 
-fn load_icon() -> HICON {
+static ICON_SMALL: AtomicIsize = AtomicIsize::new(0);
+static ICON_BIG: AtomicIsize = AtomicIsize::new(0);
+
+/// Ícone do app (carregado uma vez por tamanho e reaproveitado).
+fn load_icon(size: i32) -> HICON {
+    let cache = if size <= 32 { &ICON_SMALL } else { &ICON_BIG };
+    let v = cache.load(Ordering::Relaxed);
+    if v != 0 {
+        return HICON(v as *mut _);
+    }
+    let h = load_icon_uncached(size);
+    cache.store(h.0 as isize, Ordering::Relaxed);
+    h
+}
+
+fn load_icon_uncached(size: i32) -> HICON {
     unsafe {
-        // ícone ao lado do exe (copiado pelo install.ps1); senão o ícone padrão
         if let Ok(exe) = std::env::current_exe() {
             let ico = exe.with_file_name("airswitch.ico");
             let p = wide(&ico.to_string_lossy());
-            if let Ok(h) = LoadImageW(None, PCWSTR(p.as_ptr()), IMAGE_ICON, 32, 32, LR_LOADFROMFILE) {
+            if let Ok(h) = LoadImageW(None, PCWSTR(p.as_ptr()), IMAGE_ICON, size, size, LR_LOADFROMFILE) {
                 return HICON(h.0);
             }
         }
@@ -275,20 +534,23 @@ fn load_icon() -> HICON {
 unsafe fn menu(hwnd: HWND) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(m, MF_STRING, ID_SHOW, w!("Mostrar bateria"));
+        let _ = AppendMenuW(m, MF_STRING, ID_CLAIM, w!("Trazer o fone para cá"));
+        let _ = AppendMenuW(m, MF_STRING, ID_RELEASE, w!("Soltar o fone"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let auto = if win::AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(m, MF_STRING | auto, ID_AUTO, w!("Troca automática"));
         let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Abrir registro (log)"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Sair do AirSwitch"));
+        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Sair do EarHop"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None).0 as usize;
         let _ = DestroyMenu(m);
         match cmd {
-            ID_SHOW => {
-                *TITLE.lock().unwrap() = "AirPods".into();
-                show_now(hwnd);
-            }
+            ID_CLAIM => win::manual_claim(),
+            ID_RELEASE => win::manual_release(),
+            ID_AUTO => win::set_auto(!win::AUTO.load(Ordering::Relaxed)),
             ID_LOG => {
                 let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
                 let _ = std::process::Command::new("notepad").arg(format!("{base}\\airswitch\\agent.log")).spawn();
@@ -302,19 +564,36 @@ unsafe fn menu(hwnd: HWND) {
     }
 }
 
+fn is(hwnd: HWND, a: &AtomicIsize) -> bool {
+    hwnd.0 as isize == a.load(Ordering::Relaxed)
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_PAINT => {
-                paint(hwnd);
+            WM_PAINT if is(hwnd, &PANEL) => {
+                paint_panel(hwnd);
                 LRESULT(0)
             }
-            WM_SHOW_BALLOON => {
-                show_now(hwnd);
+            WM_PAINT if is(hwnd, &TOAST) => {
+                paint_toast(hwnd);
                 LRESULT(0)
             }
-            WM_REFRESH_TIP => {
+            WM_ERASEBKGND => LRESULT(1),
+            WM_ACTIVATE if is(hwnd, &PANEL) && (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+                hide_panel();
+                LRESULT(0)
+            }
+            WM_SHOW_TOAST => {
+                show_toast();
                 tray(hwnd, NIM_MODIFY);
+                LRESULT(0)
+            }
+            WM_REFRESH => {
+                tray(hwnd, NIM_MODIFY);
+                if IsWindowVisible(hwnd).as_bool() {
+                    show_panel(); // a altura pode mudar com novos aparelhos
+                }
                 LRESULT(0)
             }
             WM_TIMER if wp.0 == TIMER_HIDE => {
@@ -322,16 +601,40 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = ShowWindow(hwnd, SW_HIDE);
                 LRESULT(0)
             }
-            WM_LBUTTONDOWN => {
+            WM_TIMER if wp.0 == TIMER_TICK => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN if is(hwnd, &TOAST) => {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                show_panel();
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN if is(hwnd, &PANEL) => {
+                let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+                let hit = HITS
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(hx, hy, hw, hh, _)| x >= *hx && x <= hx + hw && y >= *hy && y <= hy + hh)
+                    .map(|h| h.4);
+                match hit {
+                    Some(1) => win::manual_claim(),
+                    Some(2) => win::manual_release(),
+                    Some(3) => menu(hwnd),
+                    _ => {}
+                }
                 LRESULT(0)
             }
             WM_TRAY => {
                 match lp.0 as u32 {
                     WM_RBUTTONUP => menu(hwnd),
                     WM_LBUTTONUP => {
-                        *TITLE.lock().unwrap() = "AirPods".into();
-                        show_now(hwnd);
+                        if IsWindowVisible(hwnd).as_bool() {
+                            hide_panel();
+                        } else {
+                            show_panel();
+                        }
                     }
                     _ => {}
                 }
@@ -342,7 +645,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-/// Cria a janela e o ícone da bandeja e roda o laço de mensagens (thread principal).
+/// Cria as janelas e o ícone da bandeja e roda o laço de mensagens (thread principal).
 pub fn run() -> windows::core::Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -353,20 +656,22 @@ pub fn run() -> windows::core::Result<()> {
         GdiplusStartup(&mut token, &input, std::ptr::null_mut());
 
         let hinst: HINSTANCE = GetModuleHandleW(PCWSTR::null())?.into();
-        let class = w!("AirSwitchBalloon");
+        let class = w!("EarHopWindow");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: hinst,
             lpszClassName: class,
-            hCursor: LoadCursorW(None, IDC_HAND).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+
+        let panel = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("EarHop"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hinst), None)?;
+        let toast = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("AirSwitch"),
+            w!("EarHop"),
             WS_POPUP,
             0,
             0,
@@ -377,9 +682,11 @@ pub fn run() -> windows::core::Result<()> {
             Some(hinst),
             None,
         )?;
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 245, LWA_ALPHA);
-        HWND_RAW.store(hwnd.0 as isize, Ordering::Relaxed);
-        tray(hwnd, NIM_ADD);
+        round_corners(panel);
+        round_corners(toast);
+        PANEL.store(panel.0 as isize, Ordering::Relaxed);
+        TOAST.store(toast.0 as isize, Ordering::Relaxed);
+        tray(panel, NIM_ADD);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

@@ -29,6 +29,94 @@ pub mod win {
     /// O fone está conectado a este PC? (atualizado pelo agente; lido pela bandeja)
     pub static FONE_AQUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+    /// Aparelhos vistos na rede (nome → tipo, visto por último) e o último evento de troca.
+    pub struct Peer {
+        pub kind: String, // "pc", "tab", "phone"
+        pub seen: Instant,
+    }
+    pub struct Status {
+        pub peers: std::collections::BTreeMap<String, Peer>,
+        pub last_event: Option<(String, Instant)>, // ex.: ("do iPhone", quando)
+        pub last_released_by: Option<(String, Instant)>,
+    }
+    pub static STATUS: std::sync::Mutex<Status> = std::sync::Mutex::new(Status {
+        peers: std::collections::BTreeMap::new(),
+        last_event: None,
+        last_released_by: None,
+    });
+
+    /// Troca automática ligada? (persistida em %LOCALAPPDATA%\airswitch\config.txt)
+    pub static AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    static NEEDLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+    fn config_path() -> std::path::PathBuf {
+        let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+        std::path::Path::new(&base).join("airswitch").join("config.txt")
+    }
+
+    pub fn load_config() {
+        if let Ok(t) = std::fs::read_to_string(config_path()) {
+            if t.lines().any(|l| l.trim() == "auto=off") {
+                AUTO.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn set_auto(on: bool) {
+        AUTO.store(on, Ordering::Relaxed);
+        let p = config_path();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, if on { "auto=on\n" } else { "auto=off\n" });
+        log_line(&format!("troca automática {}", if on { "ligada" } else { "desligada" }));
+    }
+
+    pub fn display_name(name: &str, kind: &str) -> String {
+        match kind {
+            "phone" if name.eq_ignore_ascii_case("iphone") => "iPhone".into(),
+            _ => name.to_string(),
+        }
+    }
+
+    fn note_peer(name: &str, kind: &str) {
+        if let Ok(mut st) = STATUS.lock() {
+            st.peers.insert(name.to_string(), Peer { kind: kind.to_string(), seen: Instant::now() });
+        }
+    }
+
+    fn note_event(text: String) {
+        if let Ok(mut st) = STATUS.lock() {
+            st.last_event = Some((text, Instant::now()));
+        }
+    }
+
+    /// Ações da bandeja (rodam em outra thread).
+    pub fn manual_claim() {
+        let Some(n) = NEEDLE.get().cloned() else { return };
+        thread::spawn(move || {
+            com_init();
+            let t = Instant::now();
+            broadcast(&format!("CLAIM {}", host_name()));
+            connect(&n);
+            if wait_connected(&n, Duration::from_secs(20)).is_some() {
+                note_event(format!("trazido manualmente em {:.1} s", t.elapsed().as_secs_f32()));
+                FONE_AQUI.store(true, Ordering::Relaxed);
+                if let Some(f) = ON_CONNECTED.get() {
+                    f("");
+                }
+            }
+        });
+    }
+
+    pub fn manual_release() {
+        let Some(n) = NEEDLE.get().cloned() else { return };
+        thread::spawn(move || {
+            com_init();
+            release(&n, "pela bandeja");
+        });
+    }
+
     /// Gancho para a interface: chamado com um título quando o fone chega a este PC.
     pub static ON_CONNECTED: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 
@@ -304,6 +392,8 @@ pub mod win {
                 log!("pausei {paused} app(s)");
             }
             disconnect(needle);
+            broadcast(&format!("RELEASED {}", host_name()));
+            note_event(format!("foi para {why}"));
             log!("soltei o fone ({why}) — comando em {} ms", t.elapsed().as_millis());
         } else {
             log!("pedido de soltar ({why}), mas o fone não está aqui");
@@ -321,15 +411,44 @@ pub mod win {
             let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
             let msg = String::from_utf8_lossy(&buf[..n]).to_string();
             let mut parts = msg.splitn(2, ' ');
-            let (cmd, who) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim());
-            if cmd == "CLAIM" && who != me {
-                let since = shared.start.elapsed().as_millis() as u64 - shared.last_claim_ms.load(Ordering::Relaxed);
-                if since < 1500 {
-                    log!("ignorei CLAIM de {who}: acabei de pegar o fone");
-                    continue;
+            let (cmd, rest) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim());
+            match cmd {
+                "HELLO" => {
+                    // HELLO <tipo> <nome>
+                    let mut p = rest.splitn(2, ' ');
+                    let (kind, name) = (p.next().unwrap_or(""), p.next().unwrap_or("").trim());
+                    if !name.is_empty() && name != me {
+                        note_peer(name, kind);
+                    }
                 }
-                release(&needle, &format!("{who} / {from}"));
+                "RELEASED" if rest != me => {
+                    if let Ok(mut st) = STATUS.lock() {
+                        st.last_released_by = Some((rest.to_string(), Instant::now()));
+                    }
+                }
+                "CLAIM" if rest != me => {
+                    let who = rest;
+                    if who.eq_ignore_ascii_case("iphone") {
+                        note_peer("iPhone", "phone");
+                    }
+                    let since = shared.start.elapsed().as_millis() as u64 - shared.last_claim_ms.load(Ordering::Relaxed);
+                    if since < 1500 {
+                        log!("ignorei CLAIM de {who}: acabei de pegar o fone");
+                        continue;
+                    }
+                    let _ = from;
+                    release(&needle, who);
+                }
+                _ => {}
             }
+        }
+    }
+
+    /// Anuncia este PC na rede a cada 10 s (a bandeja dos outros mostra quem está online).
+    fn hello_loop(me: String) {
+        loop {
+            broadcast(&format!("HELLO pc {me}"));
+            thread::sleep(Duration::from_secs(10));
         }
     }
 
@@ -351,7 +470,8 @@ pub mod win {
                     // o iPhone vai pegar o fone: todos soltam
                     broadcast("CLAIM iphone");
                     let _ = &shared;
-                    release(&needle, "iPhone via HTTP");
+                    note_peer("iPhone", "phone");
+                    release(&needle, "iPhone");
                     "ok".to_string()
                 }
                 p if p.starts_with("/status") => {
@@ -399,8 +519,19 @@ pub mod win {
                 if let Some(s) = &session {
                     let _ = s.TryPlayAsync().and_then(|op| op.join());
                 }
+                let src = STATUS
+                    .lock()
+                    .ok()
+                    .and_then(|st| st.last_released_by.clone())
+                    .filter(|(_, at)| at.elapsed() < Duration::from_secs(25))
+                    .map(|(n, _)| n);
+                let took = t0.elapsed().as_secs_f32();
+                note_event(match &src {
+                    Some(n) => format!("veio do {n} em {took:.1} s"),
+                    None => format!("conectado em {took:.1} s"),
+                });
                 if let Some(f) = ON_CONNECTED.get() {
-                    f("Fone conectado ao notebook");
+                    f("Fone conectado a este PC");
                 }
                 log!(
                     "FONE AQUI em {} ms  (pausa {} ms, comando {} ms)  app={app}",
@@ -436,6 +567,12 @@ pub mod win {
     pub fn agent(needle: String) -> Result<()> {
         let me = host_name();
         let shared = Arc::new(Shared { start: Instant::now(), last_claim_ms: AtomicU64::new(0) });
+        let _ = NEEDLE.set(needle.clone());
+        load_config();
+        {
+            let m = me.clone();
+            thread::spawn(move || hello_loop(m));
+        }
 
         {
             let (n, m, s) = (needle.clone(), me.clone(), shared.clone());
@@ -498,6 +635,9 @@ pub mod win {
                 }
                 if is_connected(&needle) {
                     continue; // fone já está aqui
+                }
+                if !AUTO.load(Ordering::Relaxed) {
+                    continue; // troca automática desligada
                 }
                 log!("play detectado em {app}");
                 claim(&needle, &me, &mgr, &app, &shared);

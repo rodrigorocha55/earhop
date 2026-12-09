@@ -44,8 +44,28 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     companion object {
         const val UDP_PORT = 47800
         const val HTTP_PORT = 47801
-        const val ME = "TAB"
         var instance: Agent? = null
+    }
+
+    /** Nome deste aparelho na rede (o nome que aparece nas Configurações). */
+    val me: String = try {
+        android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+    } catch (e: Exception) { null } ?: android.os.Build.MODEL
+
+    data class Peer(val kind: String, val seen: Long)
+    /** Aparelhos vistos na rede (nome → tipo e quando). */
+    val peers = java.util.concurrent.ConcurrentHashMap<String, Peer>()
+    @Volatile var lastEvent: Pair<String, Long>? = null
+    @Volatile private var lastReleasedBy: Pair<String, Long>? = null
+
+    private val prefs = ctx.getSharedPreferences("earhop", Context.MODE_PRIVATE)
+    /** Troca automática ligada? */
+    var auto: Boolean
+        get() = prefs.getBoolean("auto", true)
+        set(v) { prefs.edit().putBoolean("auto", v).apply(); AgentLog.add("troca automática ${if (v) "ligada" else "desligada"}") }
+
+    private fun notePeer(name: String, kind: String) {
+        peers[name] = Peer(kind, System.currentTimeMillis())
     }
 
     private val io = Executors.newSingleThreadExecutor()
@@ -80,6 +100,12 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         ensureScanner()
         Thread(::udpLoop, "airswitch-udp").start()
         Thread(::httpLoop, "airswitch-http").start()
+        Thread({
+            while (running) {
+                broadcast("HELLO tab $me")
+                try { Thread.sleep(10_000) } catch (_: InterruptedException) {}
+            }
+        }, "airswitch-hello").start()
         AgentLog.add("agente ativo (UDP $UDP_PORT) — iPhone: http://${localIp()}:$HTTP_PORT/release")
     }
 
@@ -129,6 +155,16 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
 
     fun connect() = call(BluetoothProfile.A2DP, "connect")
 
+    /** "Puxar para cá" manual: avisa a rede e conecta. */
+    fun manualClaim() {
+        lastClaimAt = System.currentTimeMillis()
+        broadcast("CLAIM $me")
+        connect()
+        lastEvent = "trazido manualmente" to System.currentTimeMillis()
+    }
+
+    fun manualRelease() = Thread { releaseNow("botão") }.start()
+
     fun disconnect() {
         call(BluetoothProfile.A2DP, "disconnect")
         call(BluetoothProfile.HEADSET, "disconnect")
@@ -168,6 +204,8 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         val paused = pauseAll()
         if (paused > 0) AgentLog.add("pausei $paused app(s)")
         disconnect()
+        broadcast("RELEASED $me")
+        lastEvent = "foi para $who" to System.currentTimeMillis()
         AgentLog.add("soltei o fone ($who) em ${System.currentTimeMillis() - t} ms")
     }
 
@@ -202,7 +240,8 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         val body = when {
             path.startsWith("/release") -> {
                 broadcast("CLAIM iphone")
-                releaseNow("iPhone via HTTP")
+                notePeer("iPhone", "phone")
+                releaseNow("iPhone")
                 "ok"
             }
             path.startsWith("/status") -> "TAB: fone ${if (isConnected()) "aqui" else "fora"}"
@@ -230,13 +269,24 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 s.receive(p)
                 val msg = String(p.data, 0, p.length).trim()
                 val parts = msg.split(" ", limit = 2)
-                if (parts[0] == "CLAIM" && parts.getOrNull(1) != ME) {
-                    val who = parts.getOrNull(1) ?: "?"
-                    if (System.currentTimeMillis() - lastClaimAt < 1500) {
-                        AgentLog.add("ignorei CLAIM de $who: acabei de pegar o fone")
-                        continue
+                val cmd = parts[0]
+                val rest = parts.getOrNull(1)?.trim() ?: ""
+                when {
+                    cmd == "HELLO" -> {
+                        val hp = rest.split(" ", limit = 2)
+                        val kind = hp[0]
+                        val name = hp.getOrNull(1)?.trim() ?: ""
+                        if (name.isNotEmpty() && name != me) notePeer(name, kind)
                     }
-                    releaseNow(who)
+                    cmd == "RELEASED" && rest != me -> lastReleasedBy = rest to System.currentTimeMillis()
+                    cmd == "CLAIM" && rest.isNotEmpty() && rest != me -> {
+                        if (rest.equals("iphone", ignoreCase = true)) notePeer("iPhone", "phone")
+                        if (System.currentTimeMillis() - lastClaimAt < 1500) {
+                            AgentLog.add("ignorei CLAIM de $rest: acabei de pegar o fone")
+                        } else {
+                            releaseNow(rest)
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -250,6 +300,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     fun onPlaybackStarted(controller: MediaController) {
         if (System.currentTimeMillis() < cooldownUntil) return // nosso próprio "retomar"
         if (isConnected()) return
+        if (!auto) return
         val app = controller.packageName
         AgentLog.add("play detectado em $app")
         val t0 = System.currentTimeMillis()
@@ -257,7 +308,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         cooldownUntil = t0 + 30_000 // bloqueia novos disparos durante a troca
 
         controller.transportControls.pause()
-        broadcast("CLAIM $ME")
+        broadcast("CLAIM $me")
         connect()
 
         Thread {
@@ -273,7 +324,12 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 if (ok) "FONE AQUI em ${System.currentTimeMillis() - t0} ms ($app)"
                 else "não conectou em 20 s — retomando assim mesmo"
             )
-            if (ok) Balloon.show(ctx, "Fone conectado ao Tab", PodsState.fresh())
+            if (ok) {
+                val took = (System.currentTimeMillis() - t0) / 1000.0
+                val src = lastReleasedBy?.takeIf { System.currentTimeMillis() - it.second < 25_000 }?.first
+                lastEvent = (if (src != null) "veio do $src em %.1f s".format(took) else "conectado em %.1f s".format(took)) to System.currentTimeMillis()
+                Balloon.show(ctx, "Fone conectado a este aparelho", PodsState.fresh())
+            }
         }.start()
     }
 }
