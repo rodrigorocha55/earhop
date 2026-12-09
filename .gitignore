@@ -3,3 +3,5 @@ target/
 build/
 local.properties
 *.apk
+release.jks
+*.jks
