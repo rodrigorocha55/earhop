@@ -36,10 +36,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk AirSwitch.apk
+          cp app/build/outputs/apk/debug/app-debug.apk EarHop.apk
           # substitui só o arquivo: a release nunca fica sem o APK
           if gh release view dev >/dev/null 2>&1; then
-            gh release upload dev AirSwitch.apk --clobber && gh release edit dev --notes "Build ${{ github.sha }}"
+            gh release upload dev EarHop.apk --clobber
+            gh release edit dev --title "EarHop para Android (dev)" --notes "Build ${{ github.sha }}"
+            gh release delete-asset dev AirSwitch.apk --yes 2>/dev/null || true
           else
-            gh release create dev AirSwitch.apk --title "AirSwitch (dev)" --notes "Build ${{ github.sha }}" --prerelease
+            gh release create dev EarHop.apk --title "EarHop para Android (dev)" --notes "Build ${{ github.sha }}" --prerelease
           fi

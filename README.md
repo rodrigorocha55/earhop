@@ -41,7 +41,7 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 | Device | How |
 |---|---|
 | **Windows 10/11** | Download `EarHop-Setup.exe` from [Releases](../../releases/tag/dev-windows) and run it. No admin rights needed. EarHop lives in the system tray. |
-| **Android 12+** | Download `AirSwitch.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
+| **Android 12+** | Download `EarHop.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
 | **iPhone** | No app needed. A Shortcut asks the other devices to release the earbuds, then sets the AirPods as the playback destination. You can run it from an automation (when a media app opens) or from the Action Button. Setup guide coming soon. |
 
 > **Android:** Play Protect may warn about apps that ask for notification access when they are not from the Play Store. This is expected for a sideloaded preview.

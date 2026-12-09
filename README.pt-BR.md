@@ -41,7 +41,7 @@ O EarHop faz a troca por software. Fones como o AirPods Pro só ficam conectados
 | Aparelho | Como |
 |---|---|
 | **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/tag/dev-windows) e execute. Não pede administrador. O EarHop fica na bandeja do sistema. |
-| **Android 12+** | Baixe o `AirSwitch.apk` em [Releases](../../releases/tag/dev) e instale. Depois libere o acesso às notificações (para ver o que está tocando) e "sobrepor a outros apps" (para o balão da bateria). |
+| **Android 12+** | Baixe o `EarHop.apk` em [Releases](../../releases/tag/dev) e instale. Depois libere o acesso às notificações (para ver o que está tocando) e "sobrepor a outros apps" (para o balão da bateria). |
 | **iPhone** | Não precisa de app. Um atalho pede aos outros aparelhos que soltem o fone e define o AirPods como destino do som. Pode rodar por automação (quando um app de mídia abre) ou pelo Botão de Ação. Guia em breve. |
 
 > **Android:** o Play Protect pode avisar sobre apps fora da Play Store que pedem acesso às notificações. É esperado numa prévia instalada por fora.
