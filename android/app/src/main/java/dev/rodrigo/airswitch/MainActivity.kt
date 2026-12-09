@@ -362,7 +362,7 @@ class MainActivity : Activity() {
                     val state = when {
                         name == "iPhone" -> getString(R.string.via_shortcuts)
                         now - p.seen < 35_000 -> getString(R.string.available)
-                        else -> getString(R.string.last_seen, Ui.ago(this, p.seen))
+                        else -> getString(R.string.last_seen, Ui.ago(this@MainActivity, p.seen))
                     }
                     add(Triple(name, p.kind, state))
                 }
