@@ -56,6 +56,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     private var socket: DatagramSocket? = null
     private var server: java.net.ServerSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var scanner: PodsScanner? = null
 
     private fun adapter() = ctx.getSystemService(BluetoothManager::class.java).adapter
 
@@ -76,12 +77,25 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         multicastLock = ctx.getSystemService(WifiManager::class.java)
             .createMulticastLock("airswitch").apply { setReferenceCounted(false); acquire() }
 
+        ensureScanner()
         Thread(::udpLoop, "airswitch-udp").start()
         Thread(::httpLoop, "airswitch-http").start()
         AgentLog.add("agente ativo (UDP $UDP_PORT) — iPhone: http://${localIp()}:$HTTP_PORT/release")
     }
 
+    /** Liga a leitura de bateria por BLE (se a permissão já foi dada). */
+    fun ensureScanner() {
+        if (scanner != null) return
+        if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        scanner = PodsScanner(ctx) { st, appeared ->
+            if (appeared) Balloon.show(ctx, "AirPods por perto", st)
+        }.also { it.start() }
+    }
+
     fun stop() {
+        scanner?.stop()
+        scanner = null
         running = false
         socket?.close()
         server?.close()
@@ -259,6 +273,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 if (ok) "FONE AQUI em ${System.currentTimeMillis() - t0} ms ($app)"
                 else "não conectou em 20 s — retomando assim mesmo"
             )
+            if (ok) Balloon.show(ctx, "Fone conectado ao Tab", PodsState.fresh())
         }.start()
     }
 }
