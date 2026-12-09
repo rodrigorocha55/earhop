@@ -178,7 +178,7 @@ pub mod win {
             broadcast(&format!("CLAIM {}", host_name()));
             connect(&n);
             if wait_connected(&n, Duration::from_secs(20)).is_some() {
-                note_event(format!("trazido manualmente em {:.1} s", t.elapsed().as_secs_f32()));
+                note_event(format!("Conectado manualmente em {:.1} s", t.elapsed().as_secs_f32()));
                 FONE_AQUI.store(true, Ordering::Relaxed);
                 if let Some(f) = ON_CONNECTED.get() {
                     f("");
@@ -191,7 +191,7 @@ pub mod win {
         let Some(n) = NEEDLE.get().cloned() else { return };
         thread::spawn(move || {
             com_init();
-            release(&n, "pela bandeja");
+            release(&n, "desconexão manual");
         });
     }
 
@@ -468,14 +468,14 @@ pub mod win {
         if is_connected(needle) {
             let paused = pause_all();
             if paused > 0 {
-                log!("pausei {paused} app(s)");
+                log!("reprodução pausada em {paused} app(s)");
             }
             disconnect(needle);
             broadcast(&format!("RELEASED {}", host_name()));
-            note_event(format!("foi para {why}"));
-            log!("soltei o fone ({why}) — comando em {} ms", t.elapsed().as_millis());
+            note_event(format!("Transferido para {why}"));
+            log!("fone desconectado ({why}) — comando em {} ms", t.elapsed().as_millis());
         } else {
-            log!("pedido de soltar ({why}), mas o fone não está aqui");
+            log!("pedido de desconexão ({why}), mas o fone não está conectado a este computador");
         }
     }
 
@@ -496,13 +496,13 @@ pub mod win {
                 Err(e) => {
                     use crate::group::Reject;
                     let (kind, text) = match e {
-                        Reject::Format => (0, "aparelho com versão antiga do EarHop (sem código do grupo)".to_string()),
+                        Reject::Format => (0, "dispositivo com versão anterior do EarHop (sem código do grupo)".to_string()),
                         Reject::WrongGroup => (1, "mensagem de outro grupo (código diferente)".to_string()),
-                        Reject::Clock(d) => (2, format!("relógio {d} s diferente; acerte a hora dos aparelhos")),
+                        Reject::Clock(d) => (2, format!("diferença de {d} s no relógio; verifique a data e a hora dos dispositivos")),
                         Reject::Repeated => continue,
                     };
                     if warned.insert((from.ip(), kind)) {
-                        log!("ignorei {}: {text}", from.ip());
+                        log!("mensagem de {} ignorada: {text}", from.ip());
                     }
                     continue;
                 }
@@ -530,7 +530,7 @@ pub mod win {
                     }
                     let since = shared.start.elapsed().as_millis() as u64 - shared.last_claim_ms.load(Ordering::Relaxed);
                     if since < 1500 {
-                        log!("ignorei CLAIM de {who}: acabei de pegar o fone");
+                        log!("pedido de {who} ignorado: o fone acabou de ser conectado a este computador");
                         continue;
                     }
                     let _ = from;
@@ -630,21 +630,21 @@ pub mod win {
                     .map(|(n, _)| n);
                 let took = t0.elapsed().as_secs_f32();
                 note_event(match &src {
-                    Some(n) => format!("veio do {n} em {took:.1} s"),
-                    None => format!("conectado em {took:.1} s"),
+                    Some(n) => format!("Recebido de {n} em {took:.1} s"),
+                    None => format!("Conectado em {took:.1} s"),
                 });
                 if let Some(f) = ON_CONNECTED.get() {
-                    f("Fone conectado a este PC");
+                    f("Fone conectado a este computador");
                 }
                 log!(
-                    "FONE AQUI em {} ms  (pausa {} ms, comando {} ms)  app={app}",
+                    "fone conectado em {} ms  (pausa {} ms, comando {} ms)  app={app}",
                     t0.elapsed().as_millis(),
                     t_pause.as_millis(),
                     t_cmd.as_millis()
                 );
             }
             None => {
-                log!("não conectou em 20 s — retomando assim mesmo");
+                log!("o fone não conectou em 20 s; a reprodução foi retomada");
                 if let Some(s) = &session {
                     let _ = s.TryPlayAsync().and_then(|op| op.join());
                 }
@@ -687,8 +687,8 @@ pub mod win {
         }
 
         let mgr = MediaManager::RequestAsync()?.join()?;
-        log!("agente ativo em {me} — fone \"{needle}\" — UDP {UDP_PORT}, HTTP {HTTP_PORT}");
-        log!("fone {}", if is_connected(&needle) { "está aqui" } else { "está fora" });
+        log!("serviço iniciado em {me} — fone \"{needle}\" — UDP {UDP_PORT}, HTTP {HTTP_PORT}");
+        log!("fone {}", if is_connected(&needle) { "conectado a este computador" } else { "conectado a outro dispositivo" });
         log!("código do grupo: {}", crate::group::pretty(&group_code()));
         log!("endereço para o iPhone: {}", iphone_url());
 
@@ -713,7 +713,7 @@ pub mod win {
                 }
                 if was_here && !here {
                     let n = pause_all();
-                    log!("fone saiu deste PC — pausei {n} app(s)");
+                    log!("o fone foi desconectado deste computador — reprodução pausada em {n} app(s)");
                     last = snapshot(&mgr);
                 }
                 was_here = here;
@@ -743,7 +743,7 @@ pub mod win {
                 if !AUTO.load(Ordering::Relaxed) {
                     continue; // troca automática desligada
                 }
-                log!("play detectado em {app}");
+                log!("reprodução iniciada em {app}");
                 claim(&needle, &me, &mgr, &app, &shared);
                 cooldown_until = Instant::now() + Duration::from_secs(2);
                 // re-lê o estado depois do nosso pause/play

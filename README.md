@@ -5,8 +5,8 @@
 <h1 align="center">EarHop</h1>
 
 <p align="center">
-  <b>AirPods auto-switching, now between iPhone, Android and Windows.</b><br>
-  Press play on any of your devices and your earbuds hop over to it. No cloud, no account.
+  <b>Automatic headphone switching between iPhone, Android and Windows.</b><br>
+  Start playing on any of your devices and your headphones connect to it automatically. No cloud, no account.
 </p>
 
 <p align="center">
@@ -33,7 +33,9 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 - **Switches on play.** It detects when media starts playing (YouTube, Spotify, WhatsApp audio…) and pulls the earbuds over.
 - **Pauses the device you left.** Nothing keeps playing to nobody.
 - **Battery at a glance.** Open the case near your PC or tablet to see the left, right and case battery.
-- **Manual control** from the Windows tray or the Android app: "Bring the earbuds here" / "Release them".
+- **Manual control** from the Windows tray or the Android app.
+- **Any Bluetooth headphones**: choose yours in the Windows tray menu or in the Android app.
+- **Group code**: only devices that share the same code accept each other's commands.
 - **Local only.** Devices talk over your Wi-Fi or your own VPN (for example Tailscale). There is no server and no data collection.
 
 ## Install
@@ -41,7 +43,7 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 | Device | How |
 |---|---|
 | **Windows 10/11** | Download `EarHop-Setup.exe` from [Releases](../../releases/tag/dev-windows) and run it. No admin rights needed. EarHop lives in the system tray. |
-| **Android 12+** | Download `EarHop.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
+| **Android 12+** (phones and tablets) | Download `EarHop.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
 | **iPhone** | No app needed. A Shortcut asks the other devices to release the earbuds, then sets the AirPods as the playback destination. You can run it from an automation (when a media app opens) or from the Action Button. See the [iPhone guide](docs/iphone.md). |
 
 > **Android:** Play Protect may warn about apps that ask for notification access when they are not from the Play Store. This is expected for a sideloaded preview.
@@ -56,22 +58,20 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 | Android "is something playing?" | `NotificationListenerService` + `MediaSessionManager` |
 | iPhone | Built-in Shortcuts: *Get Contents of URL* + *Set Playback Destination* |
 | Battery | The BLE "proximity pairing" advertisement that AirPods broadcast (Apple manufacturer data, type `0x07`) |
-| Device-to-device messages | UDP broadcast on port 47800 (`CLAIM`, `RELEASED`, `HELLO`) and a tiny HTTP endpoint on port 47801 for the iPhone |
+| Device-to-device messages | UDP broadcast on port 47800 (`CLAIM`, `RELEASED`, `HELLO`), signed with HMAC-SHA256 using the group code, and a small HTTP endpoint on port 47801 for the iPhone |
 
 ## Known limitations
 
-- **No authentication yet.** Any device on the same network can send "release" messages. Pairing with a code is planned before the public release.
 - **The iPhone Shortcut needs the IP address** of one of your devices. Shortcuts can't discover devices on its own.
-- **The headphone name is fixed to "AirPods"** for now. Other Bluetooth earbuds should work once this is configurable.
+- **Battery levels are shown for AirPods only**, because they come from Apple's Bluetooth advertisement.
 - **Android uses a hidden API** that Google could change in a future version.
 - **Switching takes about 3 seconds**, which is how long Bluetooth takes to reconnect.
 
 ## Roadmap
 
-- [ ] Device pairing with a code and signed messages
-- [ ] Automatic discovery (no IP addresses)
+- [x] Group code and signed messages
 - [ ] One-tap iPhone Shortcut link
-- [ ] Any Bluetooth headphones (configurable name)
+- [x] Any Bluetooth headphones
 - [ ] Switch when you put the earbuds in your ears
 - [ ] Translations
 

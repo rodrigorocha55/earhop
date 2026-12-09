@@ -33,9 +33,9 @@ Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-pt.AutoStart=Iniciar o EarHop junto com o Windows
+pt.AutoStart=Iniciar o EarHop com o Windows
 en.AutoStart=Start EarHop with Windows
-pt.RunNow=Abrir o EarHop agora
+pt.RunNow=Executar o EarHop agora
 en.RunNow=Open EarHop now
 
 [Tasks]

@@ -33,7 +33,7 @@ fn main() {
     if let Err(e) = ble::start(|_st, appeared| {
         ui::refresh_tip();
         if appeared {
-            ui::show_balloon("AirPods por perto");
+            ui::show_balloon("AirPods detectados");
         }
     }) {
         win::log_line(&format!("BLE indisponível: {e}"));
@@ -44,12 +44,12 @@ fn main() {
     std::thread::spawn(move || {
         win::com_init();
         if let Err(e) = win::agent(needle) {
-            win::log_line(&format!("agente parou: {e}"));
+            win::log_line(&format!("serviço interrompido: {e}"));
         }
     });
 
     // interface na thread principal
     if let Err(e) = ui::run() {
-        win::log_line(&format!("interface parou: {e}"));
+        win::log_line(&format!("interface interrompida: {e}"));
     }
 }

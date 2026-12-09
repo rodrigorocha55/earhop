@@ -89,7 +89,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         .sorted()
 
     /** Celular ou tablet (é o tipo que os outros aparelhos mostram). */
-    private val kind = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tab" else "phone"
+    val kind = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tab" else "phone"
 
     /** Endereço para o atalho do iPhone. */
     fun iphoneUrl() = "http://${localIp().substringBefore(" ")}:$HTTP_PORT/release?k=$group"
@@ -139,9 +139,9 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 try { Thread.sleep(10_000) } catch (_: InterruptedException) {}
             }
         }, "airswitch-hello").start()
-        if (!Group.selfTest()) AgentLog.add("ERRO: assinatura diferente do Windows")
-        AgentLog.add("agente ativo (UDP $UDP_PORT) — código do grupo ${Group.pretty(group)}")
-        AgentLog.add("iPhone: ${iphoneUrl()}")
+        if (!Group.selfTest()) AgentLog.add("ERRO: assinatura incompatível com a versão para Windows")
+        AgentLog.add("serviço iniciado (UDP $UDP_PORT) — código do grupo ${Group.pretty(group)}")
+        AgentLog.add("endereço para o iPhone: ${iphoneUrl()}")
     }
 
     /** Liga a leitura de bateria por BLE (se a permissão já foi dada). */
@@ -150,7 +150,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) return
         scanner = PodsScanner(ctx) { st, appeared ->
-            if (appeared) Balloon.show(ctx, "AirPods por perto", st)
+            if (appeared) Balloon.show(ctx, "AirPods detectados", st)
         }.also { it.start() }
     }
 
@@ -195,10 +195,10 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         lastClaimAt = System.currentTimeMillis()
         broadcast("CLAIM $me")
         connect()
-        lastEvent = "trazido manualmente" to System.currentTimeMillis()
+        lastEvent = "Conectado manualmente" to System.currentTimeMillis()
     }
 
-    fun manualRelease() = Thread { releaseNow("botão") }.start()
+    fun manualRelease() = Thread { releaseNow("desconexão manual") }.start()
 
     fun disconnect() {
         call(BluetoothProfile.A2DP, "disconnect")
@@ -237,11 +237,11 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (!isConnected()) return
         val t = System.currentTimeMillis()
         val paused = pauseAll()
-        if (paused > 0) AgentLog.add("pausei $paused app(s)")
+        if (paused > 0) AgentLog.add("reprodução pausada em $paused app(s)")
         disconnect()
         broadcast("RELEASED $me")
-        lastEvent = "foi para $who" to System.currentTimeMillis()
-        AgentLog.add("soltei o fone ($who) em ${System.currentTimeMillis() - t} ms")
+        lastEvent = "Transferido para $who" to System.currentTimeMillis()
+        AgentLog.add("fone desconectado ($who) em ${System.currentTimeMillis() - t} ms")
     }
 
     /** HTTP mínimo para o Atalhos do iPhone: GET /release, GET /status. */
@@ -264,7 +264,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 }.start()
             }
         } catch (e: Exception) {
-            if (running) AgentLog.add("HTTP parou: ${e.message}")
+            if (running) AgentLog.add("servidor HTTP interrompido: ${e.message}")
         }
     }
 
@@ -312,12 +312,12 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                     is Group.Result.Repeated -> continue
                     else -> {
                         val text = when (r) {
-                            is Group.Result.Format -> "aparelho com versão antiga do EarHop (sem código do grupo)"
+                            is Group.Result.Format -> "dispositivo com versão anterior do EarHop (sem código do grupo)"
                             is Group.Result.WrongGroup -> "mensagem de outro grupo (código diferente)"
-                            is Group.Result.Clock -> "relógio ${r.diff} s diferente; acerte a hora dos aparelhos"
+                            is Group.Result.Clock -> "diferença de ${r.diff} s no relógio; verifique a data e a hora dos dispositivos"
                             else -> ""
                         }
-                        if (warned.add("$from ${r.javaClass.simpleName}")) AgentLog.add("ignorei $from: $text")
+                        if (warned.add("$from ${r.javaClass.simpleName}")) AgentLog.add("mensagem de $from ignorada: $text")
                         continue
                     }
                 }
@@ -335,7 +335,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                     cmd == "CLAIM" && rest.isNotEmpty() && rest != me -> {
                         if (rest.equals("iphone", ignoreCase = true)) notePeer("iPhone", "phone")
                         if (System.currentTimeMillis() - lastClaimAt < 1500) {
-                            AgentLog.add("ignorei CLAIM de $rest: acabei de pegar o fone")
+                            AgentLog.add("pedido de $rest ignorado: o fone acabou de ser conectado a este dispositivo")
                         } else {
                             releaseNow(rest)
                         }
@@ -343,7 +343,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 }
             }
         } catch (e: Exception) {
-            if (running) AgentLog.add("UDP parou: ${e.message}")
+            if (running) AgentLog.add("comunicação UDP interrompida: ${e.message}")
         }
     }
 
@@ -355,7 +355,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (isConnected()) return
         if (!auto) return
         val app = controller.packageName
-        AgentLog.add("play detectado em $app")
+        AgentLog.add("reprodução iniciada em $app")
         val t0 = System.currentTimeMillis()
         lastClaimAt = t0
         cooldownUntil = t0 + 30_000 // bloqueia novos disparos durante a troca
@@ -374,14 +374,14 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             controller.transportControls.play()
             cooldownUntil = System.currentTimeMillis() + 2000
             AgentLog.add(
-                if (ok) "FONE AQUI em ${System.currentTimeMillis() - t0} ms ($app)"
-                else "não conectou em 20 s — retomando assim mesmo"
+                if (ok) "fone conectado em ${System.currentTimeMillis() - t0} ms ($app)"
+                else "o fone não conectou em 20 s; a reprodução foi retomada"
             )
             if (ok) {
                 val took = (System.currentTimeMillis() - t0) / 1000.0
                 val src = lastReleasedBy?.takeIf { System.currentTimeMillis() - it.second < 25_000 }?.first
-                lastEvent = (if (src != null) "veio do $src em %.1f s".format(took) else "conectado em %.1f s".format(took)) to System.currentTimeMillis()
-                Balloon.show(ctx, "Fone conectado a este aparelho", PodsState.fresh())
+                lastEvent = (if (src != null) "Recebido de $src em %.1f s".format(took) else "Conectado em %.1f s".format(took)) to System.currentTimeMillis()
+                Balloon.show(ctx, "Fone conectado a este dispositivo", PodsState.fresh())
             }
         }.start()
     }

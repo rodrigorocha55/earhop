@@ -5,57 +5,60 @@
 <h1 align="center">EarHop</h1>
 
 <p align="center">
-  <b>A troca automática do AirPods, agora entre iPhone, Android e Windows.</b><br>
-  Dê play em qualquer aparelho e o fone pula para ele. Sem nuvem, sem conta.
+  <b>Troca automática de fones de ouvido entre iPhone, Android e Windows.</b><br>
+  Ao iniciar uma reprodução em qualquer dispositivo, o fone é conectado a ele automaticamente. Sem nuvem e sem cadastro.
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · Português
 </p>
 
-> **Situação: versão de prévia.** Funciona todo dia no iPhone 16, no Galaxy Tab S9 FE e no notebook Windows do autor, mas ainda não está pronto para todo mundo. Veja as [limitações](#limitações).
+> **Situação: versão de prévia.** O EarHop é utilizado diariamente com um iPhone 16, um Galaxy Tab S9 FE e um notebook com Windows, mas ainda não está pronto para uso geral. Consulte as [limitações conhecidas](#limitações-conhecidas).
 
 ---
 
-## Por quê
+## Motivação
 
-A troca automática da Apple só funciona entre aparelhos da Apple. Quem também usa um PC com Windows ou um tablet Android acaba abrindo as configurações de Bluetooth e reconectando na mão, várias vezes por dia.
+A troca automática da Apple funciona apenas entre dispositivos Apple. Quem também utiliza um computador com Windows ou um dispositivo Android precisa abrir as configurações de Bluetooth e reconectar o fone manualmente, várias vezes ao dia.
 
-O EarHop faz a troca por software. Fones como o AirPods Pro só ficam conectados a um aparelho por vez (não têm multiponto), então o EarHop faz os aparelhos se revezarem:
+O EarHop realiza essa troca por software. Fones como o AirPods Pro mantêm conexão com apenas um dispositivo por vez (não possuem multiponto), por isso o EarHop coordena a troca entre os dispositivos:
 
-1. Você dá play no notebook.
-2. O notebook avisa os outros aparelhos na rede: "vou pegar o fone".
-3. O aparelho que está com o fone pausa o que tocava e desconecta.
-4. O notebook conecta e o áudio continua, em cerca de 3 segundos.
+1. Uma reprodução é iniciada no notebook.
+2. O notebook avisa os demais dispositivos da rede local que vai assumir o fone.
+3. O dispositivo conectado pausa a reprodução e libera o fone.
+4. O notebook conecta o fone e retoma o áudio, normalmente em cerca de 3 segundos.
 
 ## Recursos
 
-- **Troca ao dar play.** Percebe quando uma mídia começa a tocar (YouTube, Spotify, áudio do WhatsApp…) e puxa o fone.
-- **Pausa no aparelho que ficou para trás.** Nada fica tocando para ninguém.
-- **Bateria na hora.** Abra o estojo perto do PC ou do tablet para ver a bateria do fone esquerdo, do direito e do estojo.
-- **Controle manual** pela bandeja do Windows ou pelo app Android: "Trazer o fone para cá" / "Soltar o fone".
-- **Só na sua rede.** Os aparelhos conversam pelo Wi-Fi ou pela sua VPN (por exemplo, Tailscale). Não há servidor nem coleta de dados.
+- **Troca ao iniciar uma reprodução**: detecta quando uma mídia começa a tocar (YouTube, Spotify, áudios do WhatsApp etc.) e conecta o fone ao dispositivo.
+- **Pausa no dispositivo anterior**: o áudio não continua tocando no dispositivo que perdeu o fone.
+- **Nível de bateria**: ao abrir o estojo perto do computador ou do Android, exibe a bateria de cada fone e do estojo.
+- **Controle manual** pela bandeja do Windows ou pelo app Android.
+- **Qualquer fone Bluetooth**: selecione o seu fone na bandeja do Windows (Fone de ouvido) ou no app Android.
+- **Somente na sua rede**: os dispositivos se comunicam pelo Wi-Fi ou pela sua própria VPN (por exemplo, Tailscale). Não há servidor nem coleta de dados.
+- **Código do grupo**: somente dispositivos com o mesmo código aceitam comandos entre si.
 
 ## Instalação
 
-| Aparelho | Como |
+| Dispositivo | Procedimento |
 |---|---|
-| **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/tag/dev-windows) e execute. Não pede administrador. O EarHop fica na bandeja do sistema. |
-| **Android 12+** | Baixe o `EarHop.apk` em [Releases](../../releases/tag/dev) e instale. Depois libere o acesso às notificações (para ver o que está tocando) e "sobrepor a outros apps" (para o balão da bateria). |
-| **iPhone** | Não precisa de app. Um atalho pede aos outros aparelhos que soltem o fone e define o AirPods como destino do som. Pode rodar por automação (quando um app de mídia abre) ou pelo Botão de Ação. Veja o [guia do iPhone](docs/iphone.pt-BR.md). |
+| **Windows 10/11** | Baixe o `EarHop-Setup.exe` em [Releases](../../releases/tag/dev-windows) e execute-o. Não requer privilégios de administrador. O EarHop fica na bandeja do sistema. |
+| **Android 12 ou superior** (celular e tablet) | Baixe o `EarHop.apk` em [Releases](../../releases/tag/dev) e instale-o. Em seguida, conceda o acesso às notificações (para detectar reproduções) e a permissão de sobreposição a outros apps (para o aviso de bateria). |
+| **iPhone** | Não é necessário instalar um app. Um atalho solicita aos demais dispositivos que liberem o fone e define o AirPods como destino de reprodução. Ele pode ser executado por uma automação (ao abrir um app de mídia) ou pelo Botão de Ação. Consulte o [guia do iPhone](docs/iphone.pt-BR.md). |
 
-> **Android:** o Play Protect pode avisar sobre apps fora da Play Store que pedem acesso às notificações. É esperado numa prévia instalada por fora.
+> **Android:** o Play Protect pode exibir um alerta para apps instalados fora da Play Store que solicitam acesso às notificações. Esse comportamento é esperado em uma versão de prévia.
 
-## Limitações
+## Limitações conhecidas
 
-- **Ainda sem autenticação.** Qualquer aparelho na mesma rede pode mandar "soltar o fone". O pareamento com código vem antes do lançamento público.
-- **O atalho do iPhone precisa do IP** de um dos seus aparelhos. O Atalhos não consegue achar os aparelhos sozinho.
-- **O nome do fone está fixo em "AirPods"** por enquanto. Outros fones Bluetooth devem funcionar quando isso for configurável.
-- **O Android usa uma função oculta** que o Google pode mudar numa versão futura.
-- **A troca leva cerca de 3 segundos**, que é o tempo de reconexão do Bluetooth.
+- **O atalho do iPhone requer o endereço IP** de um dos seus dispositivos, pois o app Atalhos não realiza descoberta automática.
+- **O nível de bateria é exibido apenas para AirPods**, pois é obtido do anúncio Bluetooth da Apple.
+- **O Android utiliza uma função não pública** do sistema, que pode ser alterada pelo Google em versões futuras.
+- **A troca leva cerca de 3 segundos**, tempo necessário para a reconexão Bluetooth.
 
-Detalhes técnicos, roteiro, créditos e como compilar estão no [README em inglês](README.md). Anotações de desenvolvimento: [docs/NOTAS-DEV.md](docs/NOTAS-DEV.md).
+Detalhes técnicos, roteiro, créditos e instruções de compilação estão disponíveis no [README em inglês](README.md). Anotações de desenvolvimento: [docs/NOTAS-DEV.md](docs/NOTAS-DEV.md).
 
-Licença: [GPL-3.0](LICENSE). Você pode usar, estudar, modificar e compartilhar. Quem distribuir uma versão modificada precisa abrir o código com a mesma licença.
+## Licença
 
-O EarHop não tem relação com a Apple. AirPods, iPhone e AirPods Pro são marcas da Apple Inc.
+[GPL-3.0](LICENSE). O EarHop pode ser utilizado, estudado, modificado e redistribuído. Versões modificadas distribuídas devem disponibilizar o código-fonte sob a mesma licença.
+
+O EarHop não possui vínculo com a Apple. AirPods, iPhone e AirPods Pro são marcas registradas da Apple Inc.

@@ -115,7 +115,7 @@ fn last_event() -> Option<String> {
 }
 
 fn tip_text() -> String {
-    let where_ = if here() { "fone neste PC" } else { "fone em outro aparelho" };
+    let where_ = if here() { "fone conectado a este computador" } else { "fone conectado a outro dispositivo" };
     match ble::fresh() {
         Some(s) => format!("EarHop — {where_}\nE {}  D {}  Estojo {}", pct_txt(s.left), pct_txt(s.right), pct_txt(s.case)),
         None => format!("EarHop — {where_}"),
@@ -293,17 +293,17 @@ fn rows() -> Vec<Row> {
     let me = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "este PC".into());
     let mut v = vec![Row {
         kind: "pc".into(),
-        name: format!("Este PC ({me})"),
-        state: if here() { "com o fone".into() } else { "online".into() },
+        name: format!("Este computador ({me})"),
+        state: if here() { "Fone conectado".into() } else { "Disponível".into() },
         here: here(),
     }];
     if let Ok(st) = win::STATUS.lock() {
         for (name, p) in st.peers.iter() {
             let online = p.seen.elapsed() < Duration::from_secs(35);
-            let state = match (p.kind.as_str(), online) {
-                ("phone", _) => "via Atalhos".to_string(),
-                (_, true) => "online".to_string(),
-                (_, false) => format!("visto {}", ago(p.seen.elapsed())),
+            let state = match (name.eq_ignore_ascii_case("iphone"), online) {
+                (true, _) => "Via app Atalhos".to_string(),
+                (_, true) => "Disponível".to_string(),
+                (_, false) => format!("Última atividade {}", ago(p.seen.elapsed())),
             };
             v.push(Row { kind: p.kind.clone(), name: win::display_name(name, &p.kind), state, here: false });
         }
@@ -355,7 +355,7 @@ unsafe fn paint_panel(hwnd: HWND) {
             g.fill_rr(cx, cy, cw, 146.0 * s, 6.0 * s, C_CARD);
             let here = here();
             g.dot(cx + 18.0 * s, cy + 22.0 * s, 4.0 * s, if here { C_OK } else { 0xFF7A7A7A });
-            g.text(if here { "Conectado a este PC" } else { "Em outro aparelho" }, cx + 30.0 * s, cy + 12.0 * s, 200.0 * s, 14.0 * s, true, C_TEXT, 0);
+            g.text(if here { "Conectado a este computador" } else { "Conectado a outro dispositivo" }, cx + 30.0 * s, cy + 12.0 * s, 200.0 * s, 14.0 * s, true, C_TEXT, 0);
             if let Some(ev) = last_event() {
                 g.text(&ev, cx + 150.0 * s, cy + 14.0 * s, cw - 164.0 * s, 11.0 * s, false, C_MUTED, 2);
             }
@@ -388,7 +388,7 @@ unsafe fn paint_panel(hwnd: HWND) {
 
             // aparelhos
             let mut y = cy + 146.0 * s + 14.0 * s;
-            g.text("Aparelhos", 16.0 * s, y, 200.0 * s, 12.0 * s, false, C_MUTED, 0);
+            g.text("Dispositivos", 16.0 * s, y, 200.0 * s, 12.0 * s, false, C_MUTED, 0);
             y += 24.0 * s;
             for r in rows() {
                 g.fill_rr(24.0 * s, y + 6.0 * s, 32.0 * s, 32.0 * s, 6.0 * s, C_TILE);
@@ -397,7 +397,7 @@ unsafe fn paint_panel(hwnd: HWND) {
                 g.text(&r.state, 68.0 * s, y + 23.0 * s, 220.0 * s, 11.0 * s, false, C_MUTED, 0);
                 if r.here {
                     g.dot((PANEL_W - 56.0) * s, y + 22.0 * s, 3.5 * s, C_ACCENT);
-                    g.text("aqui", (PANEL_W - 50.0) * s, y + 14.0 * s, 40.0 * s, 11.0 * s, false, C_ACCENT, 0);
+                    g.text("Ativo", (PANEL_W - 50.0) * s, y + 14.0 * s, 40.0 * s, 11.0 * s, false, C_ACCENT, 0);
                 }
                 y += 44.0 * s;
             }
@@ -406,7 +406,7 @@ unsafe fn paint_panel(hwnd: HWND) {
             y += 12.0 * s;
             let bw = (PANEL_W - 32.0 - 48.0) * s;
             g.fill_rr(16.0 * s, y, bw, 32.0 * s, 4.0 * s, C_ACCENT);
-            g.text(if here { "Soltar o fone" } else { "Trazer o fone para cá" }, 16.0 * s, y + 7.0 * s, bw, 13.0 * s, true, 0xFF10121A, 1);
+            g.text(if here { "Desconectar o fone" } else { "Conectar a este computador" }, 16.0 * s, y + 7.0 * s, bw, 13.0 * s, true, 0xFF10121A, 1);
             hits.push((16.0 * s, y, bw, 32.0 * s, if here { 2 } else { 1 }));
             let gx = 16.0 * s + bw + 8.0 * s;
             g.fill_rr(gx, y, 40.0 * s, 32.0 * s, 4.0 * s, 0xFF3A3A3A);
@@ -550,8 +550,8 @@ fn load_icon_uncached(size: i32) -> HICON {
 unsafe fn menu(hwnd: HWND) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(m, MF_STRING, ID_CLAIM, w!("Trazer o fone para cá"));
-        let _ = AppendMenuW(m, MF_STRING, ID_RELEASE, w!("Soltar o fone"));
+        let _ = AppendMenuW(m, MF_STRING, ID_CLAIM, w!("Conectar a este computador"));
+        let _ = AppendMenuW(m, MF_STRING, ID_RELEASE, w!("Desconectar o fone"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let auto = if win::AUTO.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(m, MF_STRING | auto, ID_AUTO, w!("Troca automática"));
@@ -567,12 +567,12 @@ unsafe fn menu(hwnd: HWND) {
                 let mark = if c.to_lowercase().contains(&current.to_lowercase()) { MF_CHECKED } else { MF_UNCHECKED };
                 let _ = AppendMenuW(sub, MF_STRING | mark, ID_HEADSET0 + i, PCWSTR(t.as_ptr()));
             }
-            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Fone"));
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Fone de ouvido"));
         }
         let _ = AppendMenuW(m, MF_STRING, ID_GROUP, w!("Código do grupo…"));
-        let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Abrir registro (log)"));
+        let _ = AppendMenuW(m, MF_STRING, ID_LOG, w!("Abrir registro de eventos"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Sair do EarHop"));
+        let _ = AppendMenuW(m, MF_STRING, ID_QUIT, w!("Encerrar o EarHop"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -876,7 +876,7 @@ unsafe fn open_group_window() {
         };
         child(
             w!("STATIC"),
-            "Use o mesmo código em todos os seus aparelhos. Aparelhos com outro código são ignorados.",
+            "Utilize o mesmo código em todos os seus dispositivos. Mensagens de dispositivos com outro código são ignoradas.",
             0,
             m,
             m,
@@ -954,7 +954,7 @@ unsafe extern "system" fn group_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         if win::set_group(&text) {
                             let _ = DestroyWindow(hwnd);
                         } else {
-                            MessageBoxW(Some(hwnd), w!("O código precisa ter 12 números."), w!("EarHop"), MB_ICONWARNING | MB_OK);
+                            MessageBoxW(Some(hwnd), w!("O código deve conter 12 dígitos."), w!("EarHop"), MB_ICONWARNING | MB_OK);
                         }
                     }
                     IDC_CANCEL | 2 /* IDCANCEL: Esc */ => {

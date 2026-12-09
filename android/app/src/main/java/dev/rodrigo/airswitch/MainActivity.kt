@@ -131,7 +131,7 @@ class MainActivity : Activity() {
         })
 
         // aparelhos
-        root.addView(Ui.text(this, "Seus aparelhos", 14f, Ui.ON_VARIANT, bold = true).apply {
+        root.addView(Ui.text(this, "Seus dispositivos", 14f, Ui.ON_VARIANT, bold = true).apply {
             setPadding(dp(8), dp(20), 0, dp(4))
         })
         devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -148,7 +148,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 addView(Ui.text(context, "Troca automática", 14f, Ui.ON_SURFACE, bold = true))
-                addView(Ui.text(context, "Ao dar play, o fone vem para cá", 13f, Ui.ON_VARIANT))
+                addView(Ui.text(context, "Ao iniciar uma reprodução, o fone é conectado a este dispositivo", 13f, Ui.ON_VARIANT))
             })
             autoSwitch = Switch(context).apply {
                 thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(0xFFFFFFFF.toInt(), Ui.OUTLINE))
@@ -168,11 +168,11 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                addView(Ui.text(context, "Fone", 14f, Ui.ON_SURFACE, bold = true))
+                addView(Ui.text(context, "Fone de ouvido", 14f, Ui.ON_SURFACE, bold = true))
                 headsetValue = Ui.text(context, "—", 13f, Ui.ON_VARIANT)
                 addView(headsetValue)
             })
-            addView(Ui.text(context, "Trocar", 14f, Ui.ACCENT, bold = true).apply {
+            addView(Ui.text(context, "Alterar", 14f, Ui.ACCENT, bold = true).apply {
                 setPadding(dp(12), dp(8), 0, dp(8))
             })
             setOnClickListener { chooseHeadset() }
@@ -204,7 +204,7 @@ class MainActivity : Activity() {
             background = Ui.rounded(0xFFFFF4E5.toInt(), 16, context)
             setPadding(dp(16), dp(14), dp(16), dp(10))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
-            addView(Ui.text(context, "Falta liberar", 14f, Ui.ON_SURFACE, bold = true))
+            addView(Ui.text(context, "Permissões pendentes", 14f, Ui.ON_SURFACE, bold = true))
             setupList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             addView(setupList)
         }
@@ -257,18 +257,18 @@ class MainActivity : Activity() {
     private data class Step(val ok: Boolean, val label: String, val action: () -> Unit)
 
     private fun steps() = listOf(
-        Step(listenerEnabled(), "Acesso a notificações (detectar o play)") {
+        Step(listenerEnabled(), "Acesso às notificações (detecção de reprodução)") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         },
-        Step(batteryFree(), "Bateria sem restrição (rodar em segundo plano)") {
+        Step(batteryFree(), "Uso de bateria sem restrições (execução em segundo plano)") {
             @Suppress("BatteryLife")
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         },
-        Step(Balloon.canShow(this), "Aparecer sobre outros apps (balão)") {
+        Step(Balloon.canShow(this), "Sobreposição a outros apps (aviso de bateria)") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         },
         Step(checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED,
-            "Dispositivos próximos (bateria)") {
+            "Dispositivos próximos (leitura de bateria)") {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN), 2)
         },
     )
@@ -283,7 +283,7 @@ class MainActivity : Activity() {
         }
         val cur = list.indexOfFirst { it.contains(agent.headset, ignoreCase = true) }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Qual fone o EarHop controla?")
+            .setTitle("Selecione o fone de ouvido")
             .setSingleChoiceItems(list.toTypedArray(), cur) { d, i ->
                 agent.headset = list[i]
                 d.dismiss()
@@ -306,7 +306,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
-            addView(Ui.text(context, "Use o mesmo código em todos os seus aparelhos. Aparelhos com outro código são ignorados.", 14f, Ui.ON_VARIANT))
+            addView(Ui.text(context, "Utilize o mesmo código em todos os seus dispositivos. Mensagens de dispositivos com outro código são ignoradas.", 14f, Ui.ON_VARIANT))
             addView(input)
         }
         android.app.AlertDialog.Builder(this)
@@ -314,7 +314,7 @@ class MainActivity : Activity() {
             .setView(box)
             .setPositiveButton("Salvar") { _, _ ->
                 if (Group.normalize(input.text.toString()) != null) agent.group = input.text.toString()
-                else android.widget.Toast.makeText(this, "O código precisa ter 12 números", android.widget.Toast.LENGTH_LONG).show()
+                else android.widget.Toast.makeText(this, "O código deve conter 12 dígitos", android.widget.Toast.LENGTH_LONG).show()
                 update()
             }
             .setNeutralButton("Copiar endereço do iPhone") { _, _ ->
@@ -329,13 +329,13 @@ class MainActivity : Activity() {
         val agent = Agent.instance
         val here = agent?.isConnected() == true
         where.text = when {
-            agent == null -> "Agente parado"
-            here -> "Conectado a este aparelho"
-            else -> "Em outro aparelho"
+            agent == null -> "Serviço inativo"
+            here -> "Conectado a este dispositivo"
+            else -> "Conectado a outro dispositivo"
         }
         event.text = agent?.lastEvent?.let { "${it.first} · ${Ui.ago(it.second)}" } ?: ""
         event.visibility = if (event.text.isEmpty()) View.GONE else View.VISIBLE
-        primary.text = if (here) "Soltar o fone" else "Trazer o fone para cá"
+        primary.text = if (here) "Desconectar o fone" else "Conectar a este dispositivo"
         primary.isEnabled = agent != null
 
         // bateria
@@ -357,12 +357,12 @@ class MainActivity : Activity() {
             headsetValue.text = agent.headset
             val now = System.currentTimeMillis()
             val list = buildList {
-                add(Triple(agent.me + " (este)", "tab", if (here) "com o fone" else "online"))
+                add(Triple(agent.me + " (este dispositivo)", agent.kind, if (here) "Fone conectado" else "Disponível"))
                 agent.peers.toSortedMap().forEach { (name, p) ->
                     val state = when {
-                        p.kind == "phone" -> "via Atalhos"
-                        now - p.seen < 35_000 -> "online"
-                        else -> "visto ${Ui.ago(p.seen)}"
+                        name == "iPhone" -> "Via app Atalhos"
+                        now - p.seen < 35_000 -> "Disponível"
+                        else -> "Última atividade ${Ui.ago(p.seen)}"
                     }
                     add(Triple(name, p.kind, state))
                 }
@@ -388,7 +388,7 @@ class MainActivity : Activity() {
                             addView(Ui.text(context, name, 16f))
                             addView(Ui.text(context, state, 13f, Ui.ON_VARIANT))
                         })
-                        if (i == 0 && here) addView(Ui.text(context, "aqui", 13f, Ui.ACCENT, bold = true))
+                        if (i == 0 && here) addView(Ui.text(context, "Ativo", 13f, Ui.ACCENT, bold = true))
                     })
                 }
             }
@@ -406,7 +406,7 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(6), 0, dp(6))
                     addView(Ui.text(context, s.label, 14f).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-                    addView(Ui.text(context, "Liberar", 14f, Ui.ACCENT, bold = true).apply {
+                    addView(Ui.text(context, "Permitir", 14f, Ui.ACCENT, bold = true).apply {
                         setPadding(dp(12), dp(8), 0, dp(8))
                         setOnClickListener { s.action() }
                     })
