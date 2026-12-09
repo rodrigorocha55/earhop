@@ -13,6 +13,8 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::GdiPlus::*;
+// o GDI+ tem uma constante chamada `Ok`; esta importação explícita tem prioridade sobre o `*`
+use std::result::Result::Ok;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::*;
