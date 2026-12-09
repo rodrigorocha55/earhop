@@ -32,6 +32,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete dev-windows --yes --cleanup-tag 2>$null
-          gh release create dev-windows dist\EarHop-Setup.exe --title "EarHop para Windows (dev)" --notes "Build ${{ github.sha }}" --prerelease
+          # substitui só o arquivo: a release nunca fica sem o instalador
+          gh release view dev-windows *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create dev-windows dist\EarHop-Setup.exe --title "EarHop para Windows (dev)" --notes "Build ${{ github.sha }}" --prerelease
+          } else {
+            gh release upload dev-windows dist\EarHop-Setup.exe --clobber
+            if ($LASTEXITCODE -eq 0) { gh release edit dev-windows --notes "Build ${{ github.sha }}" }
+          }
           exit $LASTEXITCODE

@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var primary: Button
     private lateinit var devices: LinearLayout
     private lateinit var autoSwitch: Switch
+    private lateinit var groupValue: TextView
     private lateinit var setupCard: LinearLayout
     private lateinit var setupList: LinearLayout
     private lateinit var logView: TextView
@@ -156,6 +157,26 @@ class MainActivity : Activity() {
             addView(autoSwitch)
         })
 
+        // código do grupo
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(Ui.SURFACE_2, 16, context)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                addView(Ui.text(context, "Código do grupo", 14f, Ui.ON_SURFACE, bold = true))
+                groupValue = Ui.text(context, "—", 13f, Ui.ON_VARIANT)
+                addView(groupValue)
+            })
+            addView(Ui.text(context, "Alterar", 14f, Ui.ACCENT, bold = true).apply {
+                setPadding(dp(12), dp(8), 0, dp(8))
+            })
+            setOnClickListener { editGroup() }
+        })
+
         // configuração (some quando tudo estiver ok)
         setupCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -231,6 +252,38 @@ class MainActivity : Activity() {
         },
     )
 
+    /** Ver/trocar o código do grupo e copiar o endereço para o atalho do iPhone. */
+    private fun editGroup() {
+        val agent = Agent.instance ?: return
+        val input = android.widget.EditText(this).apply {
+            setText(Group.pretty(agent.group))
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setSelectAllOnFocus(true)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(Ui.text(context, "Use o mesmo código em todos os seus aparelhos. Aparelhos com outro código são ignorados.", 14f, Ui.ON_VARIANT))
+            addView(input)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Código do grupo")
+            .setView(box)
+            .setPositiveButton("Salvar") { _, _ ->
+                if (Group.normalize(input.text.toString()) != null) agent.group = input.text.toString()
+                else android.widget.Toast.makeText(this, "O código precisa ter 12 números", android.widget.Toast.LENGTH_LONG).show()
+                update()
+            }
+            .setNeutralButton("Copiar endereço do iPhone") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("EarHop", agent.iphoneUrl()))
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun update() {
         val agent = Agent.instance
         val here = agent?.isConnected() == true
@@ -259,6 +312,7 @@ class MainActivity : Activity() {
         // aparelhos
         if (agent != null) {
             if (autoSwitch.isChecked != agent.auto) autoSwitch.isChecked = agent.auto
+            groupValue.text = Group.pretty(agent.group)
             val now = System.currentTimeMillis()
             val list = buildList {
                 add(Triple(agent.me + " (este)", "tab", if (here) "com o fone" else "online"))

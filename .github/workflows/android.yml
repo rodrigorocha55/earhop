@@ -37,5 +37,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk AirSwitch.apk
-          gh release delete dev --yes --cleanup-tag || true
-          gh release create dev AirSwitch.apk --title "AirSwitch (dev)" --notes "Build ${{ github.sha }}" --prerelease
+          # substitui só o arquivo: a release nunca fica sem o APK
+          if gh release view dev >/dev/null 2>&1; then
+            gh release upload dev AirSwitch.apk --clobber && gh release edit dev --notes "Build ${{ github.sha }}"
+          else
+            gh release create dev AirSwitch.apk --title "AirSwitch (dev)" --notes "Build ${{ github.sha }}" --prerelease
+          fi

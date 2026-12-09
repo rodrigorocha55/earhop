@@ -64,6 +64,24 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         get() = prefs.getBoolean("auto", true)
         set(v) { prefs.edit().putBoolean("auto", v).apply(); AgentLog.add("troca automática ${if (v) "ligada" else "desligada"}") }
 
+    /** Código do grupo (12 dígitos); criado na primeira vez. */
+    var group: String
+        get() = prefs.getString("group", null)?.let { Group.normalize(it) } ?: Group.newCode().also {
+            prefs.edit().putString("group", it).apply()
+            AgentLog.add("código do grupo criado: ${Group.pretty(it)}")
+        }
+        set(v) {
+            val g = Group.normalize(v) ?: return
+            prefs.edit().putString("group", g).apply()
+            AgentLog.add("código do grupo alterado para ${Group.pretty(g)}")
+        }
+
+    /** Endereço para o atalho do iPhone. */
+    fun iphoneUrl() = "http://${localIp().substringBefore(" ")}:$HTTP_PORT/release?k=$group"
+
+    private val verifier = Group.Verifier()
+    private val warned = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     private fun notePeer(name: String, kind: String) {
         peers[name] = Peer(kind, System.currentTimeMillis())
     }
@@ -106,7 +124,9 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 try { Thread.sleep(10_000) } catch (_: InterruptedException) {}
             }
         }, "airswitch-hello").start()
-        AgentLog.add("agente ativo (UDP $UDP_PORT) — iPhone: http://${localIp()}:$HTTP_PORT/release")
+        if (!Group.selfTest()) AgentLog.add("ERRO: assinatura diferente do Windows")
+        AgentLog.add("agente ativo (UDP $UDP_PORT) — código do grupo ${Group.pretty(group)}")
+        AgentLog.add("iPhone: ${iphoneUrl()}")
     }
 
     /** Liga a leitura de bateria por BLE (se a permissão já foi dada). */
@@ -177,7 +197,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             try {
                 DatagramSocket().use { s ->
                     s.broadcast = true
-                    val data = msg.toByteArray()
+                    val data = Group.sign(group, msg).toByteArray()
                     s.send(DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), UDP_PORT))
                 }
             } catch (e: Exception) {
@@ -237,7 +257,10 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         c.soTimeout = 3000
         val line = c.getInputStream().bufferedReader().readLine() ?: return
         val path = line.split(" ").getOrNull(1) ?: "/"
+        val allowed = Group.urlOk(group, path)
+        if (!allowed && path != "/") AgentLog.add("pedido HTTP recusado (${c.inetAddress?.hostAddress}): código do grupo ausente ou errado")
         val body = when {
+            !allowed -> "EarHop: codigo do grupo ausente ou errado. Use /release?k=<codigo>"
             path.startsWith("/release") -> {
                 broadcast("CLAIM iphone")
                 notePeer("iPhone", "phone")
@@ -249,7 +272,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         }
         val bytes = body.toByteArray()
         c.getOutputStream().write(
-            ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+            ("HTTP/1.1 ${if (allowed) "200 OK" else "403 Forbidden"}\r\nContent-Type: text/plain; charset=utf-8\r\n" +
                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes
         )
         c.getOutputStream().flush()
@@ -267,7 +290,22 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             while (running) {
                 val p = DatagramPacket(buf, buf.size)
                 s.receive(p)
-                val msg = String(p.data, 0, p.length).trim()
+                val raw = String(p.data, 0, p.length).trim()
+                val from = p.address?.hostAddress ?: "?"
+                val msg = when (val r = verifier.check(group, raw)) {
+                    is Group.Result.Ok -> r.payload
+                    is Group.Result.Repeated -> continue
+                    else -> {
+                        val text = when (r) {
+                            is Group.Result.Format -> "aparelho com versão antiga do EarHop (sem código do grupo)"
+                            is Group.Result.WrongGroup -> "mensagem de outro grupo (código diferente)"
+                            is Group.Result.Clock -> "relógio ${r.diff} s diferente; acerte a hora dos aparelhos"
+                            else -> ""
+                        }
+                        if (warned.add("$from ${r.javaClass.simpleName}")) AgentLog.add("ignorei $from: $text")
+                        continue
+                    }
+                }
                 val parts = msg.split(" ", limit = 2)
                 val cmd = parts[0]
                 val rest = parts.getOrNull(1)?.trim() ?: ""
