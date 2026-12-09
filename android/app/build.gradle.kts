@@ -11,8 +11,8 @@ android {
         applicationId = "dev.rodrigo.airswitch"
         minSdk = 31
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
     }
 
     // Assinatura fixa: o GitHub Actions grava a chave em app/release.jks a partir

@@ -1,6 +1,10 @@
 //! airswitch — biblioteca compartilhada pelo comando de linha (airswitch.exe)
 //! e pelo agente em segundo plano (airswitch-agent.exe).
 
+pub mod ble;
+#[cfg(windows)]
+pub mod ui;
+
 #[cfg(windows)]
 pub mod win {
     use std::collections::{HashMap, HashSet};
@@ -21,6 +25,12 @@ pub mod win {
     use windows::Win32::Media::KernelStreaming::*;
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::*;
+
+    /// O fone está conectado a este PC? (atualizado pelo agente; lido pela bandeja)
+    pub static FONE_AQUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Gancho para a interface: chamado com um título quando o fone chega a este PC.
+    pub static ON_CONNECTED: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 
     const UDP_PORT: u16 = 47800;
     const HTTP_PORT: u16 = 47801;
@@ -389,6 +399,9 @@ pub mod win {
                 if let Some(s) = &session {
                     let _ = s.TryPlayAsync().and_then(|op| op.join());
                 }
+                if let Some(f) = ON_CONNECTED.get() {
+                    f("Fone conectado ao notebook");
+                }
                 log!(
                     "FONE AQUI em {} ms  (pausa {} ms, comando {} ms)  app={app}",
                     t0.elapsed().as_millis(),
@@ -441,6 +454,7 @@ pub mod win {
         let mut last: HashMap<String, PlaybackStatus> = snapshot(&mgr);
         let mut cooldown_until = Instant::now();
         let mut was_here = is_connected(&needle);
+        FONE_AQUI.store(was_here, Ordering::Relaxed);
         let mut last_check = Instant::now();
         loop {
             thread::sleep(Duration::from_millis(150));
@@ -450,6 +464,12 @@ pub mod win {
             if last_check.elapsed() > Duration::from_millis(600) {
                 last_check = Instant::now();
                 let here = is_connected(&needle);
+                if here != was_here {
+                    FONE_AQUI.store(here, Ordering::Relaxed);
+                    if let Some(f) = ON_CONNECTED.get() {
+                        f(""); // só atualiza a bandeja
+                    }
+                }
                 if was_here && !here {
                     let n = pause_all();
                     log!("fone saiu deste PC — pausei {n} app(s)");

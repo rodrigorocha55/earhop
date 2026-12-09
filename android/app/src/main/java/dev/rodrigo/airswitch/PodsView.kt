@@ -80,10 +80,10 @@ class PodsView(context: Context) : View(context) {
     }
 
     private fun drawBud(c: Canvas, cx: Float, cy: Float, mirror: Boolean) {
-        c.translate(cx, cy)
+        c.translate(cx, cy - 3 * d)
         if (mirror) c.scale(-1f, 1f)
         c.rotate(14f)
-        val k = d * 0.42f
+        val k = d * 0.34f
         c.drawRoundRect(RectF(-16 * k, -6 * k, 16 * k, 90 * k), 16 * k, 16 * k, body)
         c.drawCircle(0f, -30 * k, 44 * k, body)
         c.drawOval(RectF(20 * k, -62 * k, 60 * k, -14 * k), tip)

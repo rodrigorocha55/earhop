@@ -1,5 +1,5 @@
-//! Agente em segundo plano: sem janela de console, log em
-//! %LOCALAPPDATA%\airswitch\agent.log. É este que vai na inicialização do Windows.
+//! Agente em segundo plano: sem janela de console, ícone na bandeja, balão de bateria,
+//! log em %LOCALAPPDATA%\airswitch\agent.log. É este que vai na inicialização do Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
@@ -7,17 +7,46 @@ fn main() {}
 
 #[cfg(windows)]
 fn main() {
-    use airswitch::win;
+    use airswitch::{ble, ui, win};
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     let log = std::path::Path::new(&base).join("airswitch").join("agent.log");
-    // mantém o log pequeno: recomeça se passar de 1 MB
     if std::fs::metadata(&log).map(|m| m.len() > 1_000_000).unwrap_or(false) {
         let _ = std::fs::remove_file(&log);
     }
     win::log_to_file(&log);
     win::com_init();
+
+    // fone chegou / mudou de lugar → balão ou só atualiza a bandeja
+    let _ = win::ON_CONNECTED.set(|title: &str| {
+        if title.is_empty() {
+            ui::refresh_tip();
+        } else {
+            ui::show_balloon(title);
+            ui::refresh_tip();
+        }
+    });
+
+    // leitura da bateria por BLE
+    if let Err(e) = ble::start(|_st, appeared| {
+        ui::refresh_tip();
+        if appeared {
+            ui::show_balloon("AirPods por perto");
+        }
+    }) {
+        win::log_line(&format!("BLE indisponível: {e}"));
+    }
+
+    // agente (rede, mídia, Bluetooth) em outra thread
     let needle = std::env::args().nth(1).unwrap_or_else(|| "AirPods".into());
-    if let Err(e) = win::agent(needle) {
-        win::log_line(&format!("agente parou: {e}"));
+    std::thread::spawn(move || {
+        win::com_init();
+        if let Err(e) = win::agent(needle) {
+            win::log_line(&format!("agente parou: {e}"));
+        }
+    });
+
+    // interface na thread principal
+    if let Err(e) = ui::run() {
+        win::log_line(&format!("interface parou: {e}"));
     }
 }
