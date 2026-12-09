@@ -24,15 +24,31 @@ Não adicione nenhuma outra ação, pergunta ou notificação.
 
 Execute o atalho uma vez para confirmar que o fone é conectado ao iPhone.
 
-## 3. Crie a automação
+## 3. Escolha como o atalho será executado
 
-Ainda no app Atalhos, cole o texto abaixo para criar a automação. Ajuste a lista de apps, se desejar:
+O iPhone não permite que um atalho detecte o início de uma reprodução, como ocorre no Windows e no Android. Por isso, há duas opções de acionamento, que podem ser usadas em conjunto.
+
+### Opção A: automação ao abrir um app
+
+O atalho é executado sempre que um dos apps escolhidos é aberto, **mesmo que nenhuma mídia seja reproduzida**. Exemplo: ao abrir o WhatsApp apenas para responder uma mensagem, o fone é conectado ao iPhone e a música que tocava no notebook é pausada.
+
+Por isso, recomenda-se incluir apenas apps utilizados principalmente para ouvir ou assistir, como YouTube, Spotify, Deezer, Netflix e podcasts. Apps de mensagens e redes sociais (WhatsApp, Instagram, X) tendem a acionar trocas indesejadas.
+
+Para criar a automação, cole o texto abaixo no app Atalhos e ajuste a lista de apps:
 
 ```
-Crie uma automação pessoal que execute o atalho EarHop imediatamente, sem pedir confirmação e sem notificar, sempre que um destes apps for aberto: YouTube, Spotify, WhatsApp, Instagram e X.
+Crie uma automação pessoal que execute o atalho EarHop imediatamente, sem pedir confirmação e sem notificar, sempre que um destes apps for aberto: YouTube e Spotify.
 ```
 
-Também é possível associar o atalho ao **Botão de Ação** (iPhone 15 Pro ou posterior): Ajustes → Botão de Ação → Atalho → EarHop.
+### Opção B: Botão de Ação (iPhone 15 Pro ou posterior)
+
+O fone é conectado ao iPhone somente quando você pressiona o Botão de Ação. É a opção mais previsível e evita trocas indesejadas, sendo indicada para apps de mensagens e redes sociais.
+
+Para configurar: Ajustes → Botão de Ação → Atalho → EarHop.
+
+### Recomendação
+
+Utilize a automação para os apps de áudio e vídeo e o Botão de Ação para os demais casos, como ouvir um áudio do WhatsApp ou assistir a um vídeo no Instagram.
 
 ## Observações
 

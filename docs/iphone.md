@@ -24,15 +24,31 @@ Do not add any other action, question or notification.
 
 Run it once to check that the headphones connect to the iPhone.
 
-## 3. Create the automation
+## 3. Choose how the Shortcut runs
 
-Still in the Shortcuts app, paste the text below to create the automation. Edit the list of apps if you like:
+The iPhone does not let a shortcut detect when playback starts, as Windows and Android do. So there are two ways to trigger it, and you can use both.
+
+### Option A: automation when an app opens
+
+The Shortcut runs every time one of the chosen apps is opened, **even if nothing is played**. For example, opening WhatsApp just to reply to a message moves the headphones to the iPhone and pauses the music playing on your PC.
+
+So include only apps you mainly use to listen or watch, such as YouTube, Spotify, Deezer, Netflix and podcast apps. Messaging and social apps (WhatsApp, Instagram, X) tend to cause unwanted switches.
+
+To create the automation, paste the text below in the Shortcuts app and edit the list of apps:
 
 ```
-Create a personal automation that runs the EarHop shortcut immediately, without asking and without notifying, whenever one of these apps is opened: YouTube, Spotify, WhatsApp, Instagram and X.
+Create a personal automation that runs the EarHop shortcut immediately, without asking and without notifying, whenever one of these apps is opened: YouTube and Spotify.
 ```
 
-You can also put the Shortcut on the **Action Button** (iPhone 15 Pro and later): Settings → Action Button → Shortcut → EarHop.
+### Option B: Action Button (iPhone 15 Pro and later)
+
+The headphones move to the iPhone only when you press the Action Button. This is the most predictable option and avoids unwanted switches, so it suits messaging and social apps.
+
+To set it up: Settings → Action Button → Shortcut → EarHop.
+
+### Recommendation
+
+Use the automation for audio and video apps, and the Action Button for everything else, like listening to a WhatsApp voice message or watching a video on Instagram.
 
 ## Notes
 
