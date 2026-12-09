@@ -182,20 +182,31 @@ mod win {
             .any(|e| e.profile == Profile::Music && e.state == DEVICE_STATE_ACTIVE)
     }
 
-    /// Conecta só a música (A2DP) — o viva-voz o Windows liga quando precisar.
+    /// Conecta música e viva-voz. (Teste mostrou que só a música, sozinha,
+    /// não conecta no driver Bluetooth do Windows — o pedido precisa ir aos dois.)
     fn connect(needle: &str) -> bool {
         let eps = matching(needle);
         let mut seen = HashSet::new();
         let mut ok = false;
-        for e in eps.iter().filter(|e| e.profile == Profile::Music) {
-            if seen.insert(e.filter_id.clone()) {
-                match send(&e.ks, KSPROPERTY_ONESHOT_RECONNECT) {
-                    Ok(()) => ok = true,
-                    Err(err) => log!("falha ao conectar {}: {err}", e.name),
+        // viva-voz primeiro: ele abre o enlace Bluetooth; a música vem em seguida
+        for want in [Profile::Headset, Profile::Music] {
+            for e in eps.iter().filter(|e| e.profile == want) {
+                if seen.insert(e.filter_id.clone()) {
+                    match send(&e.ks, KSPROPERTY_ONESHOT_RECONNECT) {
+                        Ok(()) => ok = true,
+                        Err(err) => log!("falha ao conectar {:?}: {err}", e.profile),
+                    }
                 }
             }
         }
         ok
+    }
+
+    /// Estado de cada perfil: (música ativa, viva-voz ativo)
+    fn profile_states(needle: &str) -> (bool, bool) {
+        let eps = matching(needle);
+        let on = |p| eps.iter().any(|e: &BtEndpoint| e.profile == p && e.state == DEVICE_STATE_ACTIVE);
+        (on(Profile::Music), on(Profile::Headset))
     }
 
     fn disconnect(needle: &str) {
@@ -209,15 +220,30 @@ mod win {
         }
     }
 
-    /// Espera o fone ficar ativo; devolve o tempo gasto.
+    /// Espera a música ficar ativa, registrando quando cada perfil liga.
+    /// Se nada acontecer em 4 s, reenvia o pedido uma vez.
     fn wait_connected(needle: &str, limit: Duration) -> Option<Duration> {
         let t = Instant::now();
+        let (mut hs_seen, mut retried) = (false, false);
         while t.elapsed() < limit {
-            if is_connected(needle) {
+            let (music, hs) = profile_states(needle);
+            if hs && !hs_seen {
+                hs_seen = true;
+                log!("  viva-voz ativo em {} ms", t.elapsed().as_millis());
+            }
+            if music {
+                log!("  música ativa em {} ms", t.elapsed().as_millis());
                 return Some(t.elapsed());
+            }
+            if !retried && t.elapsed() > Duration::from_secs(4) {
+                retried = true;
+                log!("  nada em 4 s — reenviando pedido de conexão");
+                connect(needle);
             }
             thread::sleep(Duration::from_millis(50));
         }
+        let (music, hs) = profile_states(needle);
+        log!("  tempo esgotado: música={music} viva-voz={hs}");
         None
     }
 
