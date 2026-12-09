@@ -138,7 +138,7 @@ mod win {
         unsafe {
             let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let coll = enumerator.EnumAudioEndpoints(
-                eRender,
+                eAll,
                 DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0),
             )?;
             for i in 0..coll.GetCount()? {
@@ -188,8 +188,8 @@ mod win {
         let eps = matching(needle);
         let mut seen = HashSet::new();
         let mut ok = false;
-        // viva-voz primeiro: ele abre o enlace Bluetooth; a música vem em seguida
-        for want in [Profile::Headset, Profile::Music] {
+        // mesma ordem do protótipo que funcionou: música, depois viva-voz
+        for want in [Profile::Music, Profile::Headset] {
             for e in eps.iter().filter(|e| e.profile == want) {
                 if seen.insert(e.filter_id.clone()) {
                     match send(&e.ks, KSPROPERTY_ONESHOT_RECONNECT) {
@@ -240,7 +240,7 @@ mod win {
                 log!("  nada em 4 s — reenviando pedido de conexão");
                 connect(needle);
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(250));
         }
         let (music, hs) = profile_states(needle);
         log!("  tempo esgotado: música={music} viva-voz={hs}");
