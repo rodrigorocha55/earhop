@@ -1,14 +1,19 @@
-//! airswitch — protótipo: conecta/desconecta fones Bluetooth (ex.: AirPods) no Windows.
+//! airswitch — agente do Windows.
 //!
-//! Uso:
+//! Comandos:
 //!   airswitch list                 lista as saídas de áudio Bluetooth
-//!   airswitch connect [nome]       conecta (padrão: "AirPods")
-//!   airswitch disconnect [nome]    desconecta (padrão: "AirPods")
+//!   airswitch connect [nome]       conecta (só música/A2DP) e mede o tempo
+//!   airswitch disconnect [nome]    desconecta
+//!   airswitch agent [nome]         modo automático (padrão do nome: "AirPods")
 //!
-//! Técnica: para cada endpoint de áudio, segue a topologia até o filtro de
-//! kernel streaming do driver Bluetooth e envia KSPROPERTY_ONESHOT_RECONNECT /
-//! KSPROPERTY_ONESHOT_DISCONNECT (KSPROPSETID_BtAudio) via IKsControl —
-//! o mesmo que o Windows faz ao clicar em "Conectar" nas Configurações.
+//! Modo agente:
+//!   * detecta quando um app começa a tocar (sessões de mídia do Windows);
+//!   * se o fone não está aqui: pausa, avisa a rede ("CLAIM"), conecta, retoma;
+//!   * quando outro aparelho manda "CLAIM", solta o fone na hora;
+//!   * HTTP na porta 47801 para o iPhone (Atalhos): GET /release, GET /status.
+//!
+//! Técnica de conexão: KSPROPERTY_ONESHOT_RECONNECT / DISCONNECT (KSPROPSETID_BtAudio)
+//! enviado ao filtro de kernel streaming do driver Bluetooth via IKsControl.
 
 #[cfg(not(windows))]
 fn main() {
@@ -25,19 +30,61 @@ fn main() {
 
 #[cfg(windows)]
 mod win {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, UdpSocket};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
     use windows::core::{Interface, Result, PCWSTR, PWSTR};
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager as MediaManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
+    };
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::*;
     use windows::Win32::Media::KernelStreaming::*;
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::*;
 
+    const UDP_PORT: u16 = 47800;
+    const HTTP_PORT: u16 = 47801;
+
+    // ------------------------------------------------------------------ log
+
+    fn ts() -> String {
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        // hora local aproximada (UTC-3, Brasil) só para leitura do log
+        let s = (ms / 1000) as i64 - 3 * 3600;
+        format!("{:02}:{:02}:{:02}.{:03}", (s / 3600).rem_euclid(24), (s / 60) % 60, s % 60, ms % 1000)
+    }
+
+    macro_rules! log {
+        ($($a:tt)*) => { println!("[{}] {}", ts(), format!($($a)*)) };
+    }
+
+    // ------------------------------------------------------- Bluetooth/áudio
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Profile {
+        Music,   // BTHENUM (A2DP)
+        Headset, // BTHHFENUM (viva-voz)
+    }
+
     struct BtEndpoint {
         name: String,
         state: DEVICE_STATE,
+        profile: Profile,
         filter_id: String,
         ks: IKsControl,
+    }
+
+    fn com_init() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
     }
 
     fn take_pwstr(p: PWSTR) -> String {
@@ -58,31 +105,28 @@ mod win {
         }
     }
 
-    /// Encontra os filtros KS Bluetooth ligados a um endpoint de áudio.
-    fn bt_filters(
-        enumerator: &IMMDeviceEnumerator,
-        dev: &IMMDevice,
-    ) -> Vec<(String, IKsControl)> {
+    fn bt_filters(enumerator: &IMMDeviceEnumerator, dev: &IMMDevice) -> Vec<(String, Profile, IKsControl)> {
         let mut out = Vec::new();
         unsafe {
-            let Ok(topo) = dev.Activate::<IDeviceTopology>(CLSCTX_ALL, None) else {
-                return out;
-            };
-            let count = topo.GetConnectorCount().unwrap_or(0);
-            for i in 0..count {
+            let Ok(topo) = dev.Activate::<IDeviceTopology>(CLSCTX_ALL, None) else { return out };
+            for i in 0..topo.GetConnectorCount().unwrap_or(0) {
                 let Ok(conn) = topo.GetConnector(i) else { continue };
                 let Ok(other) = conn.GetConnectedTo() else { continue };
                 let Ok(part) = other.cast::<IPart>() else { continue };
                 let Ok(ftopo) = part.GetTopologyObject() else { continue };
                 let Ok(fid) = ftopo.GetDeviceId().map(take_pwstr) else { continue };
-                // Filtros de áudio Bluetooth: BTHENUM (A2DP) ou BTHHFENUM (viva-voz).
-                if !fid.to_ascii_lowercase().contains("bth") {
+                let low = fid.to_ascii_lowercase();
+                let profile = if low.contains("bthhfenum") {
+                    Profile::Headset
+                } else if low.contains("bthenum") {
+                    Profile::Music
+                } else {
                     continue;
-                }
+                };
                 let wide: Vec<u16> = fid.encode_utf16().chain(Some(0)).collect();
                 let Ok(fdev) = enumerator.GetDevice(PCWSTR(wide.as_ptr())) else { continue };
                 if let Ok(ks) = fdev.Activate::<IKsControl>(CLSCTX_ALL, None) {
-                    out.push((fid, ks));
+                    out.push((fid, profile, ks));
                 }
             }
         }
@@ -92,23 +136,30 @@ mod win {
     fn list_bt() -> Result<Vec<BtEndpoint>> {
         let mut v = Vec::new();
         unsafe {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let coll = enumerator
-                .EnumAudioEndpoints(
-                    eAll,
-                    DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0),
-                )?;
+            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let coll = enumerator.EnumAudioEndpoints(
+                eRender,
+                DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0),
+            )?;
             for i in 0..coll.GetCount()? {
                 let dev = coll.Item(i)?;
                 let state = dev.GetState().unwrap_or(DEVICE_STATE(0));
                 let name = friendly_name(&dev);
-                for (filter_id, ks) in bt_filters(&enumerator, &dev) {
-                    v.push(BtEndpoint { name: name.clone(), state, filter_id, ks });
+                for (filter_id, profile, ks) in bt_filters(&enumerator, &dev) {
+                    v.push(BtEndpoint { name: name.clone(), state, profile, filter_id, ks });
                 }
             }
         }
         Ok(v)
+    }
+
+    fn matching(needle: &str) -> Vec<BtEndpoint> {
+        let n = needle.to_lowercase();
+        list_bt()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.name.to_lowercase().contains(&n))
+            .collect()
     }
 
     fn send(ks: &IKsControl, prop: KSPROPERTY_BTAUDIO) -> Result<()> {
@@ -120,15 +171,258 @@ mod win {
         };
         let mut returned = 0u32;
         unsafe {
-            ks.KsProperty(
-                &id,
-                std::mem::size_of::<KSIDENTIFIER>() as u32,
-                std::ptr::null_mut(),
-                0,
-                &mut returned,
-            )
+            ks.KsProperty(&id, std::mem::size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut returned)
         }
     }
+
+    /// O fone está conectado aqui (saída de música ativa)?
+    fn is_connected(needle: &str) -> bool {
+        matching(needle)
+            .iter()
+            .any(|e| e.profile == Profile::Music && e.state == DEVICE_STATE_ACTIVE)
+    }
+
+    /// Conecta só a música (A2DP) — o viva-voz o Windows liga quando precisar.
+    fn connect(needle: &str) -> bool {
+        let eps = matching(needle);
+        let mut seen = HashSet::new();
+        let mut ok = false;
+        for e in eps.iter().filter(|e| e.profile == Profile::Music) {
+            if seen.insert(e.filter_id.clone()) {
+                match send(&e.ks, KSPROPERTY_ONESHOT_RECONNECT) {
+                    Ok(()) => ok = true,
+                    Err(err) => log!("falha ao conectar {}: {err}", e.name),
+                }
+            }
+        }
+        ok
+    }
+
+    fn disconnect(needle: &str) {
+        let mut seen = HashSet::new();
+        for e in matching(needle) {
+            if seen.insert(e.filter_id.clone()) {
+                if let Err(err) = send(&e.ks, KSPROPERTY_ONESHOT_DISCONNECT) {
+                    log!("falha ao desconectar {}: {err}", e.name);
+                }
+            }
+        }
+    }
+
+    /// Espera o fone ficar ativo; devolve o tempo gasto.
+    fn wait_connected(needle: &str, limit: Duration) -> Option<Duration> {
+        let t = Instant::now();
+        while t.elapsed() < limit {
+            if is_connected(needle) {
+                return Some(t.elapsed());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
+
+    // ---------------------------------------------------------------- rede
+
+    fn host_name() -> String {
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows".into())
+    }
+
+    fn broadcast(msg: &str) {
+        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+            let _ = sock.set_broadcast(true);
+            let _ = sock.send_to(msg.as_bytes(), ("255.255.255.255", UDP_PORT));
+        }
+    }
+
+    /// Momento (ms desde o início) do último "pegar o fone" deste PC —
+    /// evita soltar o fone logo depois de pegá-lo por causa de mensagens atrasadas.
+    struct Shared {
+        start: Instant,
+        last_claim_ms: AtomicU64,
+    }
+
+    fn release(needle: &str, why: &str) {
+        let t = Instant::now();
+        if is_connected(needle) {
+            disconnect(needle);
+            log!("soltei o fone ({why}) — comando em {} ms", t.elapsed().as_millis());
+        } else {
+            log!("pedido de soltar ({why}), mas o fone não está aqui");
+        }
+    }
+
+    fn udp_listener(needle: String, me: String, shared: Arc<Shared>) {
+        com_init();
+        let sock = match UdpSocket::bind(("0.0.0.0", UDP_PORT)) {
+            Ok(s) => s,
+            Err(e) => return log!("UDP {UDP_PORT} indisponível: {e}"),
+        };
+        let mut buf = [0u8; 512];
+        loop {
+            let Ok((n, from)) = sock.recv_from(&mut buf) else { continue };
+            let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+            let mut parts = msg.splitn(2, ' ');
+            let (cmd, who) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim());
+            if cmd == "CLAIM" && who != me {
+                let since = shared.start.elapsed().as_millis() as u64 - shared.last_claim_ms.load(Ordering::Relaxed);
+                if since < 1500 {
+                    log!("ignorei CLAIM de {who}: acabei de pegar o fone");
+                    continue;
+                }
+                release(&needle, &format!("{who} / {from}"));
+            }
+        }
+    }
+
+    fn http_listener(needle: String, me: String, shared: Arc<Shared>) {
+        com_init();
+        let srv = match TcpListener::bind(("0.0.0.0", HTTP_PORT)) {
+            Ok(s) => s,
+            Err(e) => return log!("HTTP {HTTP_PORT} indisponível: {e}"),
+        };
+        for stream in srv.incoming().flatten() {
+            let mut s = stream;
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 1024];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("/");
+            let body = match path {
+                p if p.starts_with("/release") => {
+                    // o iPhone vai pegar o fone: todos soltam
+                    broadcast("CLAIM iphone");
+                    let _ = &shared;
+                    release(&needle, "iPhone via HTTP");
+                    "ok".to_string()
+                }
+                p if p.starts_with("/status") => {
+                    format!("{me}: fone {}", if is_connected(&needle) { "aqui" } else { "fora" })
+                }
+                _ => "airswitch: use /release ou /status".to_string(),
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes());
+        }
+    }
+
+    // --------------------------------------------------------------- mídia
+
+    /// Pega o fone para este PC: pausa, avisa, conecta, espera, retoma.
+    fn claim(needle: &str, me: &str, mgr: &MediaManager, app: &str, shared: &Shared) {
+        let t0 = Instant::now();
+        shared.last_claim_ms.store(shared.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+
+        // 1) pausa o app que começou a tocar (para não perder o começo)
+        let session = mgr
+            .GetSessions()
+            .ok()
+            .and_then(|v| v.into_iter().find(|s| s.SourceAppUserModelId().map(|h| h.to_string() == app).unwrap_or(false)));
+        if let Some(s) = &session {
+            let _ = s.TryPauseAsync().and_then(|op| op.join());
+        }
+        let t_pause = t0.elapsed();
+
+        // 2) avisa a rede para soltarem o fone
+        broadcast(&format!("CLAIM {me}"));
+
+        // 3) conecta
+        connect(needle);
+        let t_cmd = t0.elapsed();
+
+        // 4) espera conectar e retoma
+        match wait_connected(needle, Duration::from_secs(10)) {
+            Some(_) => {
+                thread::sleep(Duration::from_millis(250)); // Windows troca a saída padrão
+                if let Some(s) = &session {
+                    let _ = s.TryPlayAsync().and_then(|op| op.join());
+                }
+                log!(
+                    "FONE AQUI em {} ms  (pausa {} ms, comando {} ms)  app={app}",
+                    t0.elapsed().as_millis(),
+                    t_pause.as_millis(),
+                    t_cmd.as_millis()
+                );
+            }
+            None => {
+                log!("não conectou em 10 s — retomando assim mesmo");
+                if let Some(s) = &session {
+                    let _ = s.TryPlayAsync().and_then(|op| op.join());
+                }
+            }
+        }
+    }
+
+    fn snapshot(mgr: &MediaManager) -> HashMap<String, PlaybackStatus> {
+        let mut m = HashMap::new();
+        if let Ok(ss) = mgr.GetSessions() {
+            for s in &ss {
+                if let (Ok(a), Ok(st)) = (
+                    s.SourceAppUserModelId().map(|h| h.to_string()),
+                    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()),
+                ) {
+                    m.insert(a, st);
+                }
+            }
+        }
+        m
+    }
+
+    fn agent(needle: String) -> Result<()> {
+        let me = host_name();
+        let shared = Arc::new(Shared { start: Instant::now(), last_claim_ms: AtomicU64::new(0) });
+
+        {
+            let (n, m, s) = (needle.clone(), me.clone(), shared.clone());
+            thread::spawn(move || udp_listener(n, m, s));
+        }
+        {
+            let (n, m, s) = (needle.clone(), me.clone(), shared.clone());
+            thread::spawn(move || http_listener(n, m, s));
+        }
+
+        let mgr = MediaManager::RequestAsync()?.join()?;
+        log!("agente ativo em {me} — fone \"{needle}\" — UDP {UDP_PORT}, HTTP {HTTP_PORT}");
+        log!("fone {}", if is_connected(&needle) { "está aqui" } else { "está fora" });
+
+        let mut last: HashMap<String, PlaybackStatus> = snapshot(&mgr);
+        let mut cooldown_until = Instant::now();
+        loop {
+            thread::sleep(Duration::from_millis(150));
+            let Ok(sessions) = mgr.GetSessions() else { continue };
+            let mut now: HashMap<String, PlaybackStatus> = HashMap::new();
+            let mut started: Option<String> = None;
+            for s in &sessions {
+                let Ok(app) = s.SourceAppUserModelId().map(|h| h.to_string()) else { continue };
+                let Ok(st) = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) else { continue };
+                let was = last.get(&app).copied();
+                if st == PlaybackStatus::Playing && was != Some(PlaybackStatus::Playing) {
+                    started = Some(app.clone());
+                }
+                now.insert(app, st);
+            }
+            last = now;
+
+            if let Some(app) = started {
+                if Instant::now() < cooldown_until {
+                    continue; // é o nosso próprio "retomar"
+                }
+                if is_connected(&needle) {
+                    continue; // fone já está aqui
+                }
+                log!("play detectado em {app}");
+                claim(&needle, &me, &mgr, &app, &shared);
+                cooldown_until = Instant::now() + Duration::from_secs(2);
+                // re-lê o estado depois do nosso pause/play
+                last = snapshot(&mgr);
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- CLI
 
     fn state_str(s: DEVICE_STATE) -> &'static str {
         if s == DEVICE_STATE_ACTIVE {
@@ -141,45 +435,40 @@ mod win {
     }
 
     pub fn run() -> Result<()> {
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+        com_init();
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let cmd = args.first().map(String::as_str).unwrap_or("list");
-        let filter = args.get(1).cloned().unwrap_or_else(|| "AirPods".into());
+        let cmd = args.first().map(String::as_str).unwrap_or("agent");
+        let needle = args.get(1).cloned().unwrap_or_else(|| "AirPods".into());
 
-        let eps = list_bt()?;
         match cmd {
             "list" => {
+                let eps = list_bt()?;
                 if eps.is_empty() {
                     println!("Nenhuma saída de áudio Bluetooth encontrada.");
                 }
                 for e in &eps {
-                    println!("[{}] {}\n    filtro: {}", state_str(e.state), e.name, e.filter_id);
+                    println!("[{}] {:?} {}\n    filtro: {}", state_str(e.state), e.profile, e.name, e.filter_id);
                 }
             }
-            "connect" | "disconnect" => {
-                let prop = if cmd == "connect" {
-                    KSPROPERTY_ONESHOT_RECONNECT
+            "connect" => {
+                let t = Instant::now();
+                broadcast(&format!("CLAIM {}", host_name()));
+                if connect(&needle) {
+                    match wait_connected(&needle, Duration::from_secs(10)) {
+                        Some(_) => println!("Conectado em {} ms", t.elapsed().as_millis()),
+                        None => println!("Comando enviado, mas não conectou em 10 s"),
+                    }
                 } else {
-                    KSPROPERTY_ONESHOT_DISCONNECT
-                };
-                let needle = filter.to_lowercase();
-                let mut seen = HashSet::new();
-                let mut hits = 0;
-                for e in eps.iter().filter(|e| e.name.to_lowercase().contains(&needle)) {
-                    if !seen.insert(e.filter_id.clone()) {
-                        continue;
-                    }
-                    hits += 1;
-                    match send(&e.ks, prop) {
-                        Ok(()) => println!("OK   {cmd}: {}", e.name),
-                        Err(err) => println!("FALHA {cmd}: {} ({err})", e.name),
-                    }
-                }
-                if hits == 0 {
-                    println!("Nenhum dispositivo com \"{filter}\" no nome. Rode `airswitch list`.");
+                    println!("Nenhum dispositivo com \"{needle}\". Rode `airswitch list`.");
                 }
             }
-            _ => println!("Uso: airswitch [list | connect [nome] | disconnect [nome]]"),
+            "disconnect" => {
+                let t = Instant::now();
+                disconnect(&needle);
+                println!("Comando de desconectar enviado em {} ms", t.elapsed().as_millis());
+            }
+            "agent" => agent(needle)?,
+            _ => println!("Uso: airswitch [agent | list | connect [nome] | disconnect [nome]]"),
         }
         Ok(())
     }
