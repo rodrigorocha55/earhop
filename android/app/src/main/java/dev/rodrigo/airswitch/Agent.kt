@@ -43,6 +43,7 @@ object AgentLog {
 class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     companion object {
         const val UDP_PORT = 47800
+        const val HTTP_PORT = 47801
         const val ME = "TAB"
         var instance: Agent? = null
     }
@@ -53,6 +54,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     @Volatile var cooldownUntil = 0L
     @Volatile private var running = true
     private var socket: DatagramSocket? = null
+    private var server: java.net.ServerSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private fun adapter() = ctx.getSystemService(BluetoothManager::class.java).adapter
@@ -75,12 +77,14 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
             .createMulticastLock("airswitch").apply { setReferenceCounted(false); acquire() }
 
         Thread(::udpLoop, "airswitch-udp").start()
-        AgentLog.add("agente ativo (UDP $UDP_PORT)")
+        Thread(::httpLoop, "airswitch-http").start()
+        AgentLog.add("agente ativo (UDP $UDP_PORT) — iPhone: http://${localIp()}:$HTTP_PORT/release")
     }
 
     fun stop() {
         running = false
         socket?.close()
+        server?.close()
         multicastLock?.release()
         instance = null
     }
@@ -132,6 +136,57 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         }
     }
 
+    fun localIp(): String = try {
+        DatagramSocket().use { s ->
+            s.connect(InetAddress.getByName("8.8.8.8"), 80)
+            s.localAddress.hostAddress ?: "?"
+        }
+    } catch (e: Exception) { "?" }
+
+    /** Solta o fone (pausando a mídia antes). */
+    private fun releaseNow(who: String) {
+        if (!isConnected()) return
+        val t = System.currentTimeMillis()
+        val paused = pauseAll()
+        if (paused > 0) AgentLog.add("pausei $paused app(s)")
+        disconnect()
+        AgentLog.add("soltei o fone ($who) em ${System.currentTimeMillis() - t} ms")
+    }
+
+    /** HTTP mínimo para o Atalhos do iPhone: GET /release, GET /status. */
+    private fun httpLoop() {
+        try {
+            val srv = java.net.ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(HTTP_PORT))
+            }
+            server = srv
+            while (running) {
+                srv.accept().use { c ->
+                    c.soTimeout = 2000
+                    val line = c.getInputStream().bufferedReader().readLine() ?: ""
+                    val path = line.split(" ").getOrNull(1) ?: "/"
+                    val body = when {
+                        path.startsWith("/release") -> {
+                            broadcast("CLAIM iphone")
+                            releaseNow("iPhone via HTTP")
+                            "ok"
+                        }
+                        path.startsWith("/status") -> "TAB: fone ${if (isConnected()) "aqui" else "fora"}"
+                        else -> "airswitch: use /release ou /status"
+                    }
+                    val bytes = body.toByteArray()
+                    c.getOutputStream().write(
+                        ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray() + bytes
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            if (running) AgentLog.add("HTTP parou: ${e.message}")
+        }
+    }
+
     private fun udpLoop() {
         try {
             val s = DatagramSocket(null).apply {
@@ -152,13 +207,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                         AgentLog.add("ignorei CLAIM de $who: acabei de pegar o fone")
                         continue
                     }
-                    if (isConnected()) {
-                        val t = System.currentTimeMillis()
-                        val paused = pauseAll()
-                        if (paused > 0) AgentLog.add("pausei $paused app(s)")
-                        disconnect()
-                        AgentLog.add("soltei o fone ($who) em ${System.currentTimeMillis() - t} ms")
-                    }
+                    releaseNow(who)
                 }
             }
         } catch (e: Exception) {

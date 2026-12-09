@@ -248,6 +248,15 @@ mod win {
         std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows".into())
     }
 
+    /// IP desta máquina na rede local (o sistema escolhe a interface de saída).
+    fn local_ip() -> String {
+        UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| s.connect("8.8.8.8:80").map(|_| s))
+            .and_then(|s| s.local_addr())
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|_| "?".into())
+    }
+
     fn broadcast(msg: &str) {
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
             let _ = sock.set_broadcast(true);
@@ -431,11 +440,28 @@ mod win {
         let mgr = MediaManager::RequestAsync()?.join()?;
         log!("agente ativo em {me} — fone \"{needle}\" — UDP {UDP_PORT}, HTTP {HTTP_PORT}");
         log!("fone {}", if is_connected(&needle) { "está aqui" } else { "está fora" });
+        log!("endereço para o iPhone: http://{}:{HTTP_PORT}/release", local_ip());
 
         let mut last: HashMap<String, PlaybackStatus> = snapshot(&mgr);
         let mut cooldown_until = Instant::now();
+        let mut was_here = is_connected(&needle);
+        let mut last_check = Instant::now();
         loop {
             thread::sleep(Duration::from_millis(150));
+
+            // fone saiu sem aviso (ex.: puxado pela Central de Controle do iPhone):
+            // pausa para o som não ir para os alto-falantes
+            if last_check.elapsed() > Duration::from_millis(600) {
+                last_check = Instant::now();
+                let here = is_connected(&needle);
+                if was_here && !here {
+                    let n = pause_all();
+                    log!("fone saiu deste PC — pausei {n} app(s)");
+                    last = snapshot(&mgr);
+                }
+                was_here = here;
+            }
+
             let Ok(sessions) = mgr.GetSessions() else { continue };
             let mut now: HashMap<String, PlaybackStatus> = HashMap::new();
             let mut started: Option<String> = None;
