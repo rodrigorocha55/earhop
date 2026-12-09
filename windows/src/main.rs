@@ -320,7 +320,7 @@ mod win {
         let session = mgr
             .GetSessions()
             .ok()
-            .and_then(|v| v.into_iter().find(|s| s.SourceAppUserModelId().map(|h| h.to_string() == app).unwrap_or(false)));
+            .and_then(|v| v.into_iter().find(|s| s.SourceAppUserModelId().map(|h| h.to_string_lossy() == app).unwrap_or(false)));
         if let Some(s) = &session {
             let _ = s.TryPauseAsync().and_then(|op| op.join());
         }
@@ -361,7 +361,7 @@ mod win {
         if let Ok(ss) = mgr.GetSessions() {
             for s in &ss {
                 if let (Ok(a), Ok(st)) = (
-                    s.SourceAppUserModelId().map(|h| h.to_string()),
+                    s.SourceAppUserModelId().map(|h| h.to_string_lossy()),
                     s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()),
                 ) {
                     m.insert(a, st);
@@ -396,7 +396,7 @@ mod win {
             let mut now: HashMap<String, PlaybackStatus> = HashMap::new();
             let mut started: Option<String> = None;
             for s in &sessions {
-                let Ok(app) = s.SourceAppUserModelId().map(|h| h.to_string()) else { continue };
+                let Ok(app) = s.SourceAppUserModelId().map(|h| h.to_string_lossy()) else { continue };
                 let Ok(st) = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) else { continue };
                 let was = last.get(&app).copied();
                 if st == PlaybackStatus::Playing && was != Some(PlaybackStatus::Playing) {
