@@ -77,7 +77,7 @@ EarHop does the switching in software. Earbuds like the AirPods Pro can only sta
 
 ## Contributing
 
-Issues and pull requests are welcome, especially:
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Especially helpful:
 
 - **translations**;
 - **testing other earbuds** (Galaxy Buds, Pixel Buds, Sony…) and other phones and PCs;

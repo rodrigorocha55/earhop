@@ -1,0 +1,31 @@
+name: Headphones report
+description: Tell us how EarHop works with your headphones
+labels: [headphones]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Headphones model
+      placeholder: "Galaxy Buds3 Pro"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Does switching work?
+      options:
+        - "Yes, on all my devices"
+        - "Partly (explain below)"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Devices tested
+      placeholder: "Windows 11, Android 15 phone, iPhone"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Switching time, problems, anything worth knowing.
