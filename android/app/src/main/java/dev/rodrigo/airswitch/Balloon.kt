@@ -1,7 +1,6 @@
 package dev.rodrigo.airswitch
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -11,7 +10,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.TextView
 
 /**
  * Balão flutuante com o fone e a bateria (estilo "abriu o estojo").
@@ -37,34 +35,64 @@ object Balloon {
         current?.let { runCatching { wm.removeView(it) } }
         val d = ctx.resources.displayMetrics.density
 
+        val sub = Agent.instance?.lastEvent?.first?.let { "AirPods · $it" } ?: "AirPods"
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((20 * d).toInt(), (16 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F01E3A8A"), Color.parseColor("#F00E7490")),
-            ).apply { cornerRadius = 28 * d }
+            setPadding((20 * d).toInt(), (20 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
+            background = GradientDrawable().apply { setColor(Ui.SURFACE); cornerRadius = 28 * d }
             elevation = 12 * d
-            addView(TextView(ctx).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 16f
-                gravity = Gravity.CENTER
-                paint.isFakeBoldText = true
+            // cabeçalho: ícone + título + subtítulo
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(android.widget.ImageView(ctx).apply {
+                    setImageResource(R.mipmap.ic_launcher)
+                    layoutParams = LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt()).apply { marginEnd = (12 * d).toInt() }
+                })
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(Ui.text(ctx, title, 17f, Ui.ON_SURFACE, bold = true))
+                    addView(Ui.text(ctx, sub, 13f, Ui.ON_VARIANT))
+                })
             })
-            addView(PodsView(ctx).apply { this.status = status })
+            // bateria
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, (16 * d).toInt(), 0, (12 * d).toInt())
+                val vals = listOf(
+                    Triple("Esquerdo", status?.left, status?.chargingLeft == true),
+                    Triple("Direito", status?.right, status?.chargingRight == true),
+                    Triple("Estojo", status?.case, status?.chargingCase == true),
+                )
+                vals.forEachIndexed { i, (name, p, charging) ->
+                    addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        background = GradientDrawable().apply { setColor(Ui.TONAL); cornerRadius = 16 * d }
+                        setPadding(0, (12 * d).toInt(), 0, (12 * d).toInt())
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = (8 * d).toInt() }
+                        addView(Ui.pctRow(ctx, p, charging, 18f))
+                        addView(Ui.text(ctx, name, 12f, Ui.ON_VARIANT))
+                    })
+                }
+            })
+            // alça
+            addView(View(ctx).apply {
+                background = GradientDrawable().apply { setColor(0xFFC7C5D0.toInt()); cornerRadius = 2 * d }
+                layoutParams = LinearLayout.LayoutParams((36 * d).toInt(), (4 * d).toInt()).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            })
             setOnClickListener { hide(ctx) }
         }
 
         val lp = WindowManager.LayoutParams(
-            (340 * d).toInt(),
+            (ctx.resources.displayMetrics.widthPixels - (24 * d).toInt()).coerceAtMost((420 * d).toInt()),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (48 * d).toInt()
+            y = (24 * d).toInt()
         }
 
         card.alpha = 0f
