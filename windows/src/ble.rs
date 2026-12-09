@@ -1,7 +1,8 @@
 //! Leitura da bateria do AirPods pelo anúncio BLE da Apple (fabricante 0x004C, tipo 0x07).
 //! Código próprio, a partir da documentação pública do formato:
 //!  [0]=0x07, [1]=tamanho, [2]=prefixo, [3..4]=modelo, [5]=estado,
-//!  [6]=bateria dos fones (nibbles), [7]=flags de carga (alto) + estojo (baixo).
+//!  [6]=bateria dos fones (nibbles), [7]=flags de carga (alto) + estojo (baixo),
+//!  [8]=contador de abertura da tampa (muda quando o estojo é aberto).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -44,6 +45,30 @@ struct Last {
 
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
 static LAST_STRONG: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Aviso de "AirPods detectados": só quando a tampa do estojo é aberta (o byte 8 muda),
+/// não a cada anúncio que o estojo fechado manda de tempos em tempos.
+struct LidWatch {
+    lid: Option<u8>,
+    last_notice: Option<Instant>,
+}
+static LID: Mutex<LidWatch> = Mutex::new(LidWatch { lid: None, last_notice: None });
+
+/// Devolve true se este anúncio indica que a tampa acabou de ser aberta.
+fn lid_opened(w: &mut LidWatch, lid: u8, now: Instant) -> bool {
+    let changed = match w.lid {
+        None => true, // primeira leitura desde que o programa abriu
+        Some(prev) => prev != lid,
+    };
+    w.lid = Some(lid);
+    let cooled = w.last_notice.map(|t| now - t > Duration::from_secs(60)).unwrap_or(true);
+    if changed && cooled {
+        w.last_notice = Some(now);
+        true
+    } else {
+        false
+    }
+}
 
 /// Último estado lido há menos de 30 s.
 pub fn fresh() -> Option<PodsStatus> {
@@ -180,12 +205,11 @@ pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> wi
                 reader.ReadBytes(&mut bytes)?;
                 if let Some(st) = parse(&bytes, rssi) {
                     let now = Instant::now();
-                    let mut strong = LAST_STRONG.lock().unwrap();
-                    let appeared = rssi > -60 && strong.map(|t| now - t > Duration::from_secs(30)).unwrap_or(true);
                     if rssi > -60 {
-                        *strong = Some(now);
+                        *LAST_STRONG.lock().unwrap() = Some(now);
                     }
-                    drop(strong);
+                    // só o fone que está perto conta para o aviso (evita o de outra pessoa)
+                    let appeared = rssi > -60 && lid_opened(&mut LID.lock().unwrap(), bytes[8], now);
                     let addr = args.BluetoothAddress().unwrap_or(0);
                     let changed = STAB.lock().unwrap().feed(addr, st);
                     if let Some(shown) = changed {
@@ -209,6 +233,19 @@ pub fn start(on_status: impl Fn(PodsStatus, bool) + Send + Sync + 'static) -> wi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aviso_so_quando_a_tampa_abre() {
+        let mut w = LidWatch { lid: None, last_notice: None };
+        let t0 = Instant::now();
+        assert!(lid_opened(&mut w, 0x31, t0)); // primeira vez
+        for k in 1..10 {
+            // estojo fechado repetindo o mesmo valor: nenhum aviso
+            assert!(!lid_opened(&mut w, 0x31, t0 + Duration::from_secs(70 * k)));
+        }
+        assert!(lid_opened(&mut w, 0x32, t0 + Duration::from_secs(800))); // abriu
+        assert!(!lid_opened(&mut w, 0x33, t0 + Duration::from_secs(820))); // de novo em menos de 1 min
+    }
 
     #[test]
     fn decodifica_bateria() {

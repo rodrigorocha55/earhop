@@ -27,7 +27,8 @@ data class PodsStatus(
  * Leitor do anúncio BLE da Apple (fabricante 0x004C, tipo 0x07), escrito a partir
  * da documentação pública do formato:
  *  [0]=0x07 tipo, [1]=tamanho, [2]=prefixo, [3..4]=modelo, [5]=estado,
- *  [6]=bateria dos fones (nibbles), [7]=flags de carga (nibble alto) + bateria do estojo (nibble baixo)
+ *  [6]=bateria dos fones (nibbles), [7]=flags de carga (nibble alto) + bateria do estojo (nibble baixo),
+ *  [8]=contador de abertura da tampa (muda quando o estojo é aberto)
  */
 object ProximityParser {
     fun parse(d: ByteArray, rssi: Int): PodsStatus? {
@@ -114,6 +115,8 @@ object PodsState {
 class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, Boolean) -> Unit) {
     private var cb: ScanCallback? = null
     private var lastStrongAt = 0L
+    private var lastLid: Int? = null
+    private var lastNotice = 0L
     private val stab = Stabilizer()
 
     fun start() {
@@ -128,9 +131,15 @@ class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, B
                 if (r.rssi < -70) return // longe demais
                 val st = ProximityParser.parse(data, r.rssi) ?: return
                 val now = System.currentTimeMillis()
-                // "apareceu agora" = sinal forte depois de 30 s sem ver o fone (ex.: abriu o estojo)
-                val appeared = now - lastStrongAt > 30_000 && r.rssi > -60
                 if (r.rssi > -60) lastStrongAt = now
+                // aviso só quando a tampa do estojo é aberta (byte 8 muda), não a cada anúncio do estojo fechado
+                val lid = data[8].toInt() and 0xFF
+                var appeared = false
+                if (r.rssi > -60) {
+                    val changed = lastLid == null || lastLid != lid
+                    lastLid = lid
+                    if (changed && now - lastNotice > 60_000) { appeared = true; lastNotice = now }
+                }
                 val shown = stab.feed(r.device.address, st)
                 if (shown != null || appeared) onStatus(shown ?: PodsState.last ?: st, appeared)
             }
