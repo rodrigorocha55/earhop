@@ -76,6 +76,9 @@ class Stabilizer {
         if (l != null && l.first != addr) {
             if (now - l.third < 20_000 && st.rssi < l.second + 10) return null
             hist.forEach { it.clear() }; flags.forEach { it.clear() }
+        } else if (l != null && now - l.third > 15_000) {
+            // estojo ficou fechado: começa do zero para o valor novo aparecer na hora
+            hist.forEach { it.clear() }; flags.forEach { it.clear() }
         }
         locked = Triple(addr, st.rssi, now)
         listOf(st.left, st.right, st.case).forEachIndexed { i, v ->
@@ -118,7 +121,7 @@ class PodsScanner(private val ctx: Context, private val onStatus: (PodsStatus, B
         val filter = ScanFilter.Builder()
             .setManufacturerData(0x004C, byteArrayOf(0x07), byteArrayOf(0xFF.toByte()))
             .build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
         cb = object : ScanCallback() {
             override fun onScanResult(type: Int, r: ScanResult) {
                 val data = r.scanRecord?.getManufacturerSpecificData(0x004C) ?: return
