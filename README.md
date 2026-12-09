@@ -1,33 +1,105 @@
-# airswitch
+<p align="center">
+  <img src="art/icon-1024.png" width="128" alt="EarHop icon">
+</p>
 
-Troca automática do AirPods entre notebook (Windows), Galaxy Tab (Android) e iPhone.
+<h1 align="center">EarHop</h1>
 
-- `windows/` — agente Rust (`cargo run -- list | connect | disconnect`)
-- `android/` — app Android; o GitHub Actions publica o APK na release `dev`
+<p align="center">
+  <b>AirPods auto-switching, now between iPhone, Android and Windows.</b><br>
+  Press play on any of your devices and your earbuds hop over to it. No cloud, no account.
+</p>
 
-## Reaproveitamento de projetos abertos
+<p align="center">
+  English · <a href="README.pt-BR.md">Português</a>
+</p>
 
-| Projeto | O que aproveitamos | Licença |
-|---|---|---|
-| [CAPod](https://github.com/d4rken-org/capod) | Técnica de conexão no Android (A2DP.connect por reflexão, só exige BLUETOOTH_CONNECT). Próximo: leitura dos anúncios BLE da Apple (fabricante 0x004C, tipo 0x07) para saber bateria, estojo aberto e fone no ouvido — gatilho "colocou no ouvido perto do aparelho X". | GPL-3.0 |
-| [LibrePods](https://github.com/librepods-org/librepods) | Referência do protocolo AAP (detecção de ouvido com o fone conectado). No Samsung exige root, então só como referência. | GPL-3.0 |
-| ToothTray | Técnica do Windows: KSPROPERTY_ONESHOT_RECONNECT/DISCONNECT via IKsControl. | — |
+> **Status: early preview.** It works every day on the author's iPhone 16, Galaxy Tab S9 FE and a Windows laptop, but it is not ready for everyone yet. See [Known limitations](#known-limitations).
 
-Se copiarmos código do CAPod ou do LibrePods, este repositório passa a ser GPL-3.0.
+---
 
-## Roteiro
+## Why
 
-1. ✅ Windows conecta/desconecta por comando
-2. ✅ iPhone puxa o fone via Atalhos ("Definir Destino de Reprodução")
-3. ✅ Android conecta/desconecta (A2DP.connect aceito no Galaxy Tab S9 FE; HFP conecta sozinho)
-4. ✅ Agentes em segundo plano + mensagens na rede local (Windows ↔ Android ↔ Atalhos do iPhone); Windows inicia com o sistema (`windows/install.ps1`)
-5. ✅ Gatilho "mídia começou a tocar" (Windows e Android); iPhone por automação/Botão de Ação
-6. Gatilho "fone colocado no ouvido" (BLE, estilo CAPod)
+Apple's automatic switching only works between Apple devices. If you also use a Windows PC or an Android tablet, you end up opening Bluetooth settings and reconnecting by hand, many times a day.
 
-## iPhone (Atalhos) via Tailscale
+EarHop does the switching in software. Earbuds like the AirPods Pro can only stay connected to one device at a time (no multipoint), so EarHop makes your devices take turns:
 
-Atalho "Puxar AirPods": Obter Conteúdo do URL `http://<notebook>:47801/release` → Obter Conteúdo do URL `http://<tab>:47801/release` → Definir Destino de Reprodução › AirPods. Automação: App "É aberto" (apps de mídia), executar sem perguntar.
+1. You press play on the laptop.
+2. The laptop tells your other devices on the local network: "I'm taking the earbuds."
+3. The device that has them pauses what it was playing and disconnects.
+4. The laptop connects and your audio resumes, usually in about 3 seconds.
 
-Problemas já resolvidos:
-- Windows: Tailscale com "Shields Up" bloqueia conexões de entrada → `tailscale set --shields-up=false`.
-- Android: Tailscale desatualizado impedia conexões de entrada no Tab.
+## Features
+
+- **Switches on play.** It detects when media starts playing (YouTube, Spotify, WhatsApp audio…) and pulls the earbuds over.
+- **Pauses the device you left.** Nothing keeps playing to nobody.
+- **Battery at a glance.** Open the case near your PC or tablet to see the left, right and case battery.
+- **Manual control** from the Windows tray or the Android app: "Bring the earbuds here" / "Release them".
+- **Local only.** Devices talk over your Wi-Fi or your own VPN (for example Tailscale). There is no server and no data collection.
+
+## Install
+
+| Device | How |
+|---|---|
+| **Windows 10/11** | Download `EarHop-Setup.exe` from [Releases](../../releases/tag/dev-windows) and run it. No admin rights needed. EarHop lives in the system tray. |
+| **Android 12+** | Download `AirSwitch.apk` from [Releases](../../releases/tag/dev) and install it. Then allow notification access (to see what's playing) and "display over other apps" (for the battery pop-up). |
+| **iPhone** | No app needed. A Shortcut asks the other devices to release the earbuds, then sets the AirPods as the playback destination. You can run it from an automation (when a media app opens) or from the Action Button. Setup guide coming soon. |
+
+> **Android:** Play Protect may warn about apps that ask for notification access when they are not from the Play Store. This is expected for a sideloaded preview.
+
+## How it works
+
+| Part | Technique |
+|---|---|
+| Windows connect/disconnect | `KSPROPERTY_ONESHOT_RECONNECT` / `DISCONNECT` sent through `IKsControl` to the Bluetooth audio drivers (both the music and the hands-free profile) |
+| Windows "is something playing?" | `GlobalSystemMediaTransportControlsSessionManager` |
+| Android connect/disconnect | Hidden `BluetoothA2dp.connect()` called by reflection (needs only `BLUETOOTH_CONNECT`) |
+| Android "is something playing?" | `NotificationListenerService` + `MediaSessionManager` |
+| iPhone | Built-in Shortcuts: *Get Contents of URL* + *Set Playback Destination* |
+| Battery | The BLE "proximity pairing" advertisement that AirPods broadcast (Apple manufacturer data, type `0x07`) |
+| Device-to-device messages | UDP broadcast on port 47800 (`CLAIM`, `RELEASED`, `HELLO`) and a tiny HTTP endpoint on port 47801 for the iPhone |
+
+## Known limitations
+
+- **No authentication yet.** Any device on the same network can send "release" messages. Pairing with a code is planned before the public release.
+- **The iPhone Shortcut needs the IP address** of each device. Automatic discovery is planned.
+- **The headphone name is fixed to "AirPods"** for now. Other Bluetooth earbuds should work once this is configurable.
+- **Android uses a hidden API** that Google could change in a future version.
+- **Switching takes about 3 seconds**, which is how long Bluetooth takes to reconnect.
+
+## Roadmap
+
+- [ ] Device pairing with a code and signed messages
+- [ ] Automatic discovery (no IP addresses)
+- [ ] One-tap iPhone Shortcut link
+- [ ] Any Bluetooth headphones (configurable name)
+- [ ] Switch when you put the earbuds in your ears
+- [ ] Translations
+
+## Contributing
+
+Issues and pull requests are welcome, especially:
+
+- **translations**;
+- **testing other earbuds** (Galaxy Buds, Pixel Buds, Sony…) and other phones and PCs;
+- bug reports with the log file (`%LOCALAPPDATA%\airswitch\agent.log` on Windows, the "Log" button on Android).
+
+## Build from source
+
+```sh
+# Windows (Rust, MSVC toolchain)
+cd windows
+cargo build --release          # target\release\airswitch-agent.exe (tray app) and airswitch.exe (CLI)
+
+# Android (JDK 17, Gradle 8.11)
+cd android
+gradle assembleDebug
+```
+
+## Credits
+
+- [CAPod](https://github.com/d4rken-org/capod): the idea of calling `BluetoothA2dp.connect()` by reflection on Android. No code was copied.
+- [LibrePods](https://github.com/librepods-org/librepods): reference for how AirPods talk to devices.
+- ToothTray: the `KSPROPERTY_ONESHOT_RECONNECT` technique on Windows.
+- Icons inside the apps: [Lucide](https://lucide.dev) (ISC license).
+
+EarHop is not affiliated with Apple. AirPods, iPhone and AirPods Pro are trademarks of Apple Inc.

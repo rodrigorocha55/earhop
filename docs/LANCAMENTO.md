@@ -37,9 +37,9 @@
 - [ ] Segurança: pareamento entre aparelhos com código + mensagens autenticadas
 - [ ] Descoberta automática na rede (sem digitar IP)
 - [ ] Atalho do iPhone por link do iCloud + página explicando a automação
-- [ ] Instalador do Windows com um clique (sem PowerShell)
+- [x] Instalador do Windows com um clique (sem PowerShell)
 - [ ] Nome do fone configurável (funciona com qualquer fone Bluetooth)
-- [ ] README em inglês (alcance global) + português
+- [x] README em inglês (alcance global) + português
 - [ ] Textos do app em arquivo de tradução (pt-BR, en)
 - [ ] GIF/vídeo curto da troca entre os três aparelhos
 - [ ] Riscos documentados: método oculto do Android; verificação de desenvolvedor do Google (global em 2027)

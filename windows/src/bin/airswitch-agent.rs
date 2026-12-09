@@ -8,6 +8,9 @@ fn main() {}
 #[cfg(windows)]
 fn main() {
     use airswitch::{ble, ui, win};
+    if ui::already_running() {
+        return;
+    }
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     let log = std::path::Path::new(&base).join("airswitch").join("agent.log");
     if std::fs::metadata(&log).map(|m| m.len() > 1_000_000).unwrap_or(false) {
