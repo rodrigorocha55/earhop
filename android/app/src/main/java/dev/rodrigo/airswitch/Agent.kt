@@ -350,17 +350,34 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
     // ---------------------------------------------------------------- mídia
 
     /** Um app começou a tocar: pausa, avisa, conecta, retoma. */
+    /** Um app com controle de mídia (YouTube, Spotify…) começou a tocar. */
     fun onPlaybackStarted(controller: MediaController) {
+        claimFor(controller.packageName, { controller.transportControls.pause() }, { controller.transportControls.play() })
+    }
+
+    /**
+     * Começou a tocar áudio de um app que não publica controle de mídia (ex.: áudio do WhatsApp).
+     * Não dá para pausar esse app, então o som fica mudo durante a troca.
+     */
+    fun onAudioStarted() {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        claimFor(
+            ctx.getString(R.string.app_without_media_controls),
+            { am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_MUTE, 0) },
+            { am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_UNMUTE, 0) },
+        )
+    }
+
+    private fun claimFor(app: String, hold: () -> Unit, resume: () -> Unit) {
         if (System.currentTimeMillis() < cooldownUntil) return // nosso próprio "retomar"
         if (isConnected()) return
         if (!auto) return
-        val app = controller.packageName
         AgentLog.add("reprodução iniciada em $app")
         val t0 = System.currentTimeMillis()
         lastClaimAt = t0
         cooldownUntil = t0 + 30_000 // bloqueia novos disparos durante a troca
 
-        controller.transportControls.pause()
+        runCatching(hold)
         broadcast("CLAIM $me")
         connect()
 
@@ -371,7 +388,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 Thread.sleep(100)
             }
             Thread.sleep(300) // Android troca a saída de áudio
-            controller.transportControls.play()
+            runCatching(resume)
             cooldownUntil = System.currentTimeMillis() + 2000
             AgentLog.add(
                 if (ok) "fone conectado em ${System.currentTimeMillis() - t0} ms ($app)"

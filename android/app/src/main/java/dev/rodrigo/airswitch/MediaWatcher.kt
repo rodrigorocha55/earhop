@@ -1,6 +1,8 @@
 package dev.rodrigo.airswitch
 
 import android.content.ComponentName
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -27,8 +29,27 @@ class MediaWatcher : NotificationListenerService() {
         rewatch(list ?: emptyList())
     }
 
+    // Apps que tocam som sem publicar controle de mídia (ex.: áudios do WhatsApp) não aparecem
+    // nas sessões de mídia; para eles, observamos a reprodução de áudio do sistema.
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private var rawActive = false
+    private val playbackCb = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            main.removeCallbacks(checkRaw)
+            main.postDelayed(checkRaw, 300) // o estado "tocando" demora um pouco a aparecer
+        }
+    }
+    private val checkRaw = Runnable {
+        val active = audio.isMusicActive
+        val sessionPlaying = watched.values.any { (c, _) -> c.playbackState?.state == PlaybackState.STATE_PLAYING }
+        // só dispara para som que não veio de um app com sessão de mídia (esses já são tratados)
+        if (active && !rawActive && !sessionPlaying) agent?.onAudioStarted()
+        rawActive = active
+    }
+
     override fun onListenerConnected() {
         agent = Agent(this, ::pausePlaying).also { it.start() }
+        audio.registerAudioPlaybackCallback(playbackCb, main)
         val msm = getSystemService(MediaSessionManager::class.java)
         val me = ComponentName(this, MediaWatcher::class.java)
         msm.addOnActiveSessionsChangedListener(sessionsListener, me, main)
@@ -37,6 +58,7 @@ class MediaWatcher : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        runCatching { audio.unregisterAudioPlaybackCallback(playbackCb) }
         getSystemService(MediaSessionManager::class.java).removeOnActiveSessionsChangedListener(sessionsListener)
         watched.values.forEach { (c, cb) -> c.unregisterCallback(cb) }
         watched.clear()

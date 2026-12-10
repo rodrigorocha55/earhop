@@ -45,4 +45,5 @@
     <string name="ev_received">Recebido de %1$s em %2$.1f s</string>
     <string name="ev_connected">Conectado em %1$.1f s</string>
     <string name="balloon_connected">Fone conectado a este dispositivo</string>
+    <string name="app_without_media_controls">um app sem controle de mídia</string>
 </resources>
