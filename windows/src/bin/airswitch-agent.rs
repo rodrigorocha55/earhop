@@ -24,7 +24,9 @@ fn main() {
         if title.is_empty() {
             ui::refresh_tip();
         } else {
-            ui::show_balloon(title);
+            if win::flag("notice_connect", true) {
+                ui::show_balloon(title);
+            }
             ui::refresh_tip();
         }
     });
@@ -32,7 +34,7 @@ fn main() {
     // leitura da bateria por BLE
     if let Err(e) = ble::start(|_st, appeared| {
         ui::refresh_tip();
-        if appeared {
+        if appeared && win::flag("notice_case", true) {
             ui::show_balloon(airswitch::i18n::tr("AirPods detectados", "AirPods nearby"));
         }
     }) {

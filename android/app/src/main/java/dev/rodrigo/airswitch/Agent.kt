@@ -64,6 +64,14 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         get() = prefs.getBoolean("auto", true)
         set(v) { prefs.edit().putBoolean("auto", v).apply(); AgentLog.add("troca automática ${if (v) "ligada" else "desligada"}") }
 
+    /** Avisos (balões): ao conectar o fone e ao abrir o estojo. */
+    var noticeConnect: Boolean
+        get() = prefs.getBoolean("notice_connect", true)
+        set(v) { prefs.edit().putBoolean("notice_connect", v).apply() }
+    var noticeCase: Boolean
+        get() = prefs.getBoolean("notice_case", true)
+        set(v) { prefs.edit().putBoolean("notice_case", v).apply() }
+
     /** Código do grupo (12 dígitos); criado na primeira vez. */
     var group: String
         get() = prefs.getString("group", null)?.let { Group.normalize(it) } ?: Group.newCode().also {
@@ -150,7 +158,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
         if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) return
         scanner = PodsScanner(ctx) { st, appeared ->
-            if (appeared) Balloon.show(ctx, ctx.getString(R.string.airpods_nearby), st)
+            if (appeared && noticeCase) Balloon.show(ctx, ctx.getString(R.string.airpods_nearby), st)
         }.also { it.start() }
     }
 
@@ -398,7 +406,7 @@ class Agent(private val ctx: Context, private val pauseAll: () -> Int = { 0 }) {
                 val took = (System.currentTimeMillis() - t0) / 1000.0
                 val src = lastReleasedBy?.takeIf { System.currentTimeMillis() - it.second < 25_000 }?.first
                 lastEvent = (if (src != null) ctx.getString(R.string.ev_received, src, took) else ctx.getString(R.string.ev_connected, took)) to System.currentTimeMillis()
-                Balloon.show(ctx, ctx.getString(R.string.balloon_connected), PodsState.fresh())
+                if (noticeConnect) Balloon.show(ctx, ctx.getString(R.string.balloon_connected), PodsState.fresh())
             }
         }.start()
     }

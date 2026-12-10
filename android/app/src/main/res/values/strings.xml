@@ -47,4 +47,8 @@
     <string name="ev_connected">Connected in %1$.1f s</string>
     <string name="balloon_connected">Headphones connected to this device</string>
     <string name="app_without_media_controls">an app without media controls</string>
+    <string name="notice_connect">Notice when connected</string>
+    <string name="notice_connect_desc">Show a notice when the headphones connect to this device</string>
+    <string name="notice_case">Battery notice</string>
+    <string name="notice_case_desc">Show the battery when the AirPods case is opened nearby</string>
 </resources>

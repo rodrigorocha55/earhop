@@ -158,6 +158,12 @@ class MainActivity : Activity() {
             addView(autoSwitch)
         })
 
+        // avisos (balões)
+        root.addView(toggleRow(getString(R.string.notice_connect), getString(R.string.notice_connect_desc),
+            { Agent.instance?.noticeConnect ?: true }, { v -> Agent.instance?.noticeConnect = v }))
+        root.addView(toggleRow(getString(R.string.notice_case), getString(R.string.notice_case_desc),
+            { Agent.instance?.noticeCase ?: true }, { v -> Agent.instance?.noticeCase = v }))
+
         // fone
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -272,6 +278,28 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN), 2)
         },
     )
+
+    /** Linha com título, descrição e chave liga/desliga. */
+    private fun toggleRow(title: String, desc: String, get: () -> Boolean, set: (Boolean) -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(Ui.SURFACE_2, 16, context)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                addView(Ui.text(context, title, 14f, Ui.ON_SURFACE, bold = true))
+                addView(Ui.text(context, desc, 13f, Ui.ON_VARIANT))
+            })
+            addView(Switch(context).apply {
+                thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(0xFFFFFFFF.toInt(), Ui.OUTLINE))
+                trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.ACCENT, Ui.TRACK))
+                isChecked = get()
+                setOnCheckedChangeListener { _, on -> set(on) }
+            })
+        }
 
     /** Escolher qual fone pareado o EarHop controla. */
     private fun chooseHeadset() {

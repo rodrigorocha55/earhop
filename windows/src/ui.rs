@@ -36,6 +36,8 @@ const ID_AUTO: usize = 3;
 const ID_LOG: usize = 4;
 const ID_QUIT: usize = 5;
 const ID_GROUP: usize = 6;
+const ID_NOTICE_CONNECT: usize = 7;
+const ID_NOTICE_CASE: usize = 8;
 const ID_HEADSET0: usize = 200; // 200.. = fones da lista
 const TIMER_HIDE: usize = 1;
 const TIMER_TICK: usize = 2;
@@ -580,6 +582,13 @@ unsafe fn menu(hwnd: HWND) {
             }
             let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(wtr("Fone de ouvido", "Headphones").as_ptr()));
         }
+        // avisos (balões)
+        if let Ok(sub) = CreatePopupMenu() {
+            let ck = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(sub, MF_STRING | ck(win::flag("notice_connect", true)), ID_NOTICE_CONNECT, PCWSTR(wtr("Ao conectar o fone", "When the headphones connect").as_ptr()));
+            let _ = AppendMenuW(sub, MF_STRING | ck(win::flag("notice_case", true)), ID_NOTICE_CASE, PCWSTR(wtr("Ao abrir o estojo (bateria)", "When the case opens (battery)").as_ptr()));
+            let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(wtr("Avisos", "Notifications").as_ptr()));
+        }
         let _ = AppendMenuW(m, MF_STRING, ID_GROUP, PCWSTR(wtr("Código do grupo…", "Group code…").as_ptr()));
         let _ = AppendMenuW(m, MF_STRING, ID_LOG, PCWSTR(wtr("Abrir registro de eventos", "Open event log").as_ptr()));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
@@ -594,6 +603,8 @@ unsafe fn menu(hwnd: HWND) {
             ID_RELEASE => win::manual_release(),
             ID_AUTO => win::set_auto(!win::AUTO.load(Ordering::Relaxed)),
             ID_GROUP => open_group_window(),
+            ID_NOTICE_CONNECT => win::set_flag("notice_connect", !win::flag("notice_connect", true)),
+            ID_NOTICE_CASE => win::set_flag("notice_case", !win::flag("notice_case", true)),
             c if c >= ID_HEADSET0 && c < ID_HEADSET0 + choices.len() => {
                 let name = &choices[c - ID_HEADSET0];
                 if !name.to_lowercase().contains(&current.to_lowercase()) {

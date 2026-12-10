@@ -46,4 +46,8 @@
     <string name="ev_connected">Conectado em %1$.1f s</string>
     <string name="balloon_connected">Fone conectado a este dispositivo</string>
     <string name="app_without_media_controls">um app sem controle de mídia</string>
+    <string name="notice_connect">Aviso de conexão</string>
+    <string name="notice_connect_desc">Exibir um aviso quando o fone for conectado a este dispositivo</string>
+    <string name="notice_case">Aviso de bateria</string>
+    <string name="notice_case_desc">Exibir a bateria quando o estojo do AirPods for aberto por perto</string>
 </resources>

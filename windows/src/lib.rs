@@ -145,6 +145,16 @@ pub mod win {
         format!("http://{}:{HTTP_PORT}/release?k={}", local_ip(), group_code())
     }
 
+    /// Opção liga/desliga salva na configuração (ex.: avisos).
+    pub fn flag(key: &str, default: bool) -> bool {
+        read_config().get(key).map(|v| v != "off").unwrap_or(default)
+    }
+
+    pub fn set_flag(key: &str, on: bool) {
+        save_config(key, if on { "on" } else { "off" });
+        log_line(&format!("{key} {}", if on { "ligado" } else { "desligado" }));
+    }
+
     pub fn set_auto(on: bool) {
         AUTO.store(on, Ordering::Relaxed);
         save_config("auto", if on { "on" } else { "off" });
